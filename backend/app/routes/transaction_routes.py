@@ -24,6 +24,7 @@ AMEX_REQUIRED_COLUMNS = {"Date", "Description", "Amount", "Reference"}
 
 # AMEX has used several names for the reference column across export versions.
 _REFERENCE_CANDIDATES = ("Reference", "Reference #", "Ref #", "Ref", "Transaction ID")
+_AMEX_FETCH_OVERLAP_DAYS = 90
 
 
 # ---------------------------------------------------------------------------
@@ -272,9 +273,22 @@ def last_transaction_date(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    from sqlalchemy import func
-    result = db.query(func.max(Transaction.date)).scalar()
-    return {"date": result.isoformat() if result else None}
+    # A custom or recurring expense must not advance the AMEX fetch cursor.
+    latest_amex_date = db.query(func.max(Transaction.date)).filter(
+        Transaction.is_custom.is_(False),
+        Transaction.recurring_expense_id.is_(None),
+    ).scalar()
+    # Posted AMEX transactions can arrive after newer ones. Re-fetch an
+    # overlapping window and let reference-based deduplication skip old rows.
+    fetch_start_date = (
+        latest_amex_date - timedelta(days=_AMEX_FETCH_OVERLAP_DAYS)
+        if latest_amex_date
+        else date.today() - timedelta(days=_AMEX_FETCH_OVERLAP_DAYS)
+    )
+    return {
+        "date": latest_amex_date.isoformat() if latest_amex_date else None,
+        "fetch_start_date": fetch_start_date.isoformat(),
+    }
 
 
 @router.get("/", response_model=list[TransactionOut])

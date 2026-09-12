@@ -30,9 +30,9 @@ export async function clearPending(): Promise<void> {
   await client.delete('/transactions/pending')
 }
 
-export async function getLastTransactionDate(): Promise<string | null> {
-  const res = await client.get<{ date: string | null }>('/transactions/last-date')
-  return res.data.date
+export async function getLastTransactionDate(): Promise<{ date: string | null; fetch_start_date: string }> {
+  const res = await client.get<{ date: string | null; fetch_start_date: string }>('/transactions/last-date')
+  return res.data
 }
 
 export async function getSyncedTransactions(offset: number, limit = 25): Promise<SyncedPage> {

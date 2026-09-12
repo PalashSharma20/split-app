@@ -65,7 +65,10 @@ export default function ReviewPage() {
     onSuccess: refreshAfterImport,
   })
   const fetchAmex = useMutation({
-    mutationFn: () => fetchFromAmex(lastDate.data ?? `${new Date().toISOString().slice(0, 7)}-01`),
+    mutationFn: async () => {
+      const cursor = lastDate.data ?? await queryClient.fetchQuery({ queryKey: ['last-date'], queryFn: getLastTransactionDate })
+      return fetchFromAmex(cursor.fetch_start_date)
+    },
     onSuccess: result => { setAmexAuthRequired(false); return refreshAfterImport(result) },
     onError: (error: unknown) => {
       const status = (error as { response?: { status?: number } })?.response?.status
@@ -109,7 +112,7 @@ export default function ReviewPage() {
 
       <Card withBorder radius="lg" p="lg">
         <Group justify="space-between" align="center">
-          <div><Text fw={700}>Import AMEX transactions</Text><Text size="xs" c="dimmed">{lastDate.data ? `Last imported through ${lastDate.data}` : 'Duplicate transactions are skipped automatically'}</Text></div>
+          <div><Text fw={700}>Import AMEX transactions</Text><Text size="xs" c="dimmed">{lastDate.data?.date ? `Latest AMEX transaction: ${lastDate.data.date}${import.meta.env.DEV ? ' · sync rechecks prior 90 days' : ''}` : 'Duplicate transactions are skipped automatically'}</Text></div>
           <Group>
             {import.meta.env.DEV && <Button variant="light" color="teal" leftSection={<IconDownload size={18} />} loading={fetchAmex.isPending} onClick={() => fetchAmex.mutate()}>Fetch AMEX</Button>}
             <FileButton onChange={file => file && upload.mutate(file)} accept="text/csv,.csv">

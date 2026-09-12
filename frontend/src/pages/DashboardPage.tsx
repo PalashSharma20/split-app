@@ -75,7 +75,7 @@ export default function DashboardPage() {
 
       <Card withBorder radius="lg" p="lg">
         <Group justify="space-between" mb="md">
-          <div><Text fw={700}>Recent activity</Text><Text size="xs" c="dimmed">Last import: {lastDate ?? 'None yet'}</Text></div>
+          <div><Text fw={700}>Recent activity</Text><Text size="xs" c="dimmed">Latest AMEX transaction: {lastDate?.date ?? 'None yet'}</Text></div>
           <Button variant="subtle" size="xs" onClick={() => navigate('/activity')}>See all</Button>
         </Group>
         <Stack gap={0}>
