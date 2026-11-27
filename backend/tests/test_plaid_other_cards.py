@@ -13,9 +13,11 @@ from app.routes.plaid_routes import (
     CardSetup,
     card_connections,
     configure_cards,
+    create_card_link_token,
     exchange_card_token,
     plaid_status,
     reconnect_cards,
+    reconnect_amex,
     sync_cards,
 )
 from app.routes.transaction_routes import _calculate_balance, last_transaction_date, list_unsynced
@@ -74,6 +76,51 @@ class OtherPlaidCardsTest(unittest.TestCase):
             self.assertEqual(reconnect_cards(first["id"], self.db, self.user), {"link_token": "link"})
         self.assertEqual(plaid.call_args.args[1]["access_token"], "secret")
         self.assertNotIn("products", plaid.call_args.args[1])
+
+    def test_link_uses_plaid_institution_and_keeps_discover_under_capital_one(self):
+        with patch("app.routes.plaid_routes.plaid_post", return_value={"link_token": "link"}) as plaid:
+            self.assertEqual(create_card_link_token(db=self.db, current_user=self.user), {"link_token": "link"})
+        self.assertEqual(plaid.call_args.args[1]["account_filters"], {"credit": {"account_subtypes": ["credit card"]}})
+        with patch("app.routes.plaid_routes.plaid_post", side_effect=[
+            {"access_token": "secret", "item_id": "capital-one"},
+            {"item": {"institution_name": "Capital One"}},
+            {"accounts": [
+                {"account_id": "savor", "name": "Savor", "type": "credit", "subtype": "credit card"},
+                {"account_id": "discover", "name": "Discover", "type": "credit", "subtype": "credit card"},
+            ]},
+        ]):
+            result = exchange_card_token(CardExchangeRequest(public_token="public"), self.db, self.user)
+        self.assertEqual(result["bank"], "capital_one")
+        self.assertEqual([account["name"] for account in result["accounts"]], ["Savor", "Discover"])
+        with patch("app.routes.plaid_routes.plaid_post") as plaid:
+            with self.assertRaises(HTTPException) as error:
+                exchange_card_token(
+                    CardExchangeRequest(public_token="duplicate", institution_name="Capital One"), self.db, self.user,
+                )
+        self.assertEqual(error.exception.status_code, 409)
+        plaid.assert_not_called()
+
+    def test_amex_uses_shared_connection_and_only_owner_can_reconnect(self):
+        with patch("app.routes.plaid_routes.plaid_post", side_effect=[
+            {"access_token": "secret", "item_id": "amex"},
+            {"item": {"institution_name": "American Express"}},
+            {"accounts": [{"account_id": "shared", "name": "AMEX", "type": "credit", "subtype": "credit card"}]},
+        ]):
+            result = exchange_card_token(CardExchangeRequest(public_token="public"), self.db, self.user)
+        self.assertEqual(result, {"bank": "amex"})
+        item = self.db.query(PlaidItem).one()
+        item.cursor = "existing-cursor"
+        self.db.commit()
+        self.assertTrue(plaid_status(self.db, self.other)["connected"])
+        self.assertFalse(plaid_status(self.db, self.other)["can_reconnect_amex"])
+        self.assertTrue(plaid_status(self.db, self.user)["can_reconnect_amex"])
+        with self.assertRaises(HTTPException):
+            reconnect_amex(self.db, self.other)
+        with patch("app.routes.plaid_routes.plaid_post", return_value={"link_token": "retry"}) as plaid:
+            self.assertEqual(reconnect_amex(self.db, self.user), {"link_token": "retry"})
+        self.assertEqual(plaid.call_args.args[1]["access_token"], "secret")
+        self.assertNotIn("products", plaid.call_args.args[1])
+        self.assertEqual(item.cursor, "existing-cursor")
 
     def test_selected_cards_sync_independently_and_do_not_affect_amex(self):
         first = self.exchange(self.user)

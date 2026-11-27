@@ -13,6 +13,7 @@ import {
   IconChartPie,
   IconHistory,
   IconListCheck,
+  IconLink,
   IconLogout,
   IconSettings,
 } from '@tabler/icons-react'
@@ -27,6 +28,7 @@ const tabs = [
   { path: '/overview', label: 'Overview', icon: IconChartPie },
   { path: '/review', label: 'Review', icon: IconListCheck },
   { path: '/activity', label: 'Activity', icon: IconHistory },
+  { path: '/connections', label: 'Connections', icon: IconLink },
   { path: '/more', label: 'More', icon: IconSettings },
 ]
 
@@ -34,6 +36,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
+  const activePath = location.pathname === '/review' && new URLSearchParams(location.search).has('oauth_state_id')
+    ? '/connections' : location.pathname
   const mobile = useMediaQuery('(max-width: 47.99em)')
   const { data: pending = [] } = useQuery({
     queryKey: ['pending'],
@@ -67,7 +71,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           {tabs.map(tab => (
             <NavLink
               key={tab.path}
-              active={location.pathname === tab.path}
+              active={activePath === tab.path}
               label={tab.label}
               leftSection={<tab.icon size={20} />}
               rightSection={tab.path === '/review' && pending.length > 0 ? <Badge size="sm">{pending.length}</Badge> : null}
@@ -88,7 +92,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <MantineAppShell.Footer hiddenFrom="sm" className="mobile-tab-bar">
         <Group h="100%" gap={0} grow preventGrowOverflow={false}>
           {tabs.map(tab => {
-            const active = location.pathname === tab.path
+            const active = activePath === tab.path
             return (
               <UnstyledButton
                 key={tab.path}

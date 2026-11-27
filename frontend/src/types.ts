@@ -147,6 +147,7 @@ export interface PlaidAccount {
 export interface PlaidStatus {
   configured: boolean
   can_link?: boolean
+  can_reconnect_amex?: boolean
   environment: string
   connected: boolean
   institutions: string[]

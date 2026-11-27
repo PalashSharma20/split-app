@@ -1,5 +1,8 @@
 import client from './client'
-import type { AdditionalPlaidCardBank, PlaidCardholder, PlaidStatus, PlaidSyncResult } from '../types'
+import { isAxiosError } from 'axios'
+import type { AdditionalPlaidCardBank, PlaidCardBank, PlaidCardholder, PlaidStatus, PlaidSyncResult } from '../types'
+
+export const plaidSyncKey = ['plaid-sync']
 
 export interface PlaidCardConnection {
   id: number
@@ -13,16 +16,6 @@ export interface PlaidCardConnection {
 
 export async function getPlaidStatus(): Promise<PlaidStatus> {
   const res = await client.get<PlaidStatus>('/plaid/status')
-  return res.data
-}
-
-export async function createPlaidLinkToken(): Promise<string> {
-  const res = await client.post<{ link_token: string }>('/plaid/link-token')
-  return res.data.link_token
-}
-
-export async function exchangePlaidToken(publicToken: string): Promise<PlaidStatus> {
-  const res = await client.post<PlaidStatus>('/plaid/exchange', { public_token: publicToken })
   return res.data
 }
 
@@ -41,24 +34,54 @@ export async function syncPlaidTransactions(): Promise<PlaidSyncResult> {
   return res.data
 }
 
+export function getAmexCardholders(status: PlaidStatus) {
+  return status.accounts.filter(account => account.account_type === 'credit').flatMap(account => account.cardholders ?? [])
+}
+
+export async function syncAmexConnection(
+  status: PlaidStatus, onDiscovered: (status: PlaidStatus) => void,
+): Promise<PlaidSyncResult | null> {
+  const holders = getAmexCardholders(status)
+  if (holders.length && holders.every(holder => holder.payer)) {
+    try {
+      return await syncPlaidTransactions()
+    } catch (error) {
+      const detail = isAxiosError(error) && error.response?.status === 409 ? error.response.data?.detail : undefined
+      if (detail?.code !== 'CARDHOLDER_ASSIGNMENT_REQUIRED' &&
+          !(typeof detail === 'string' && detail.startsWith('An AMEX cardholder needs an assignment.'))) {
+        throw error
+      }
+    }
+  }
+  const updated = await discoverPlaidCardholders()
+  onDiscovered(updated)
+  const discovered = getAmexCardholders(updated)
+  if (!discovered.length || discovered.some(holder => !holder.payer)) return null
+  return syncPlaidTransactions()
+}
+
 export async function listCardConnections(): Promise<PlaidCardConnection[]> {
   return (await client.get<PlaidCardConnection[]>('/plaid/cards')).data
 }
 
-export async function createCardLinkToken(bank: AdditionalPlaidCardBank): Promise<string> {
-  return (await client.post<{ link_token: string }>('/plaid/cards/link-token', null, { params: { bank } })).data.link_token
+export async function createCardLinkToken(): Promise<string> {
+  return (await client.post<{ link_token: string }>('/plaid/cards/link-token')).data.link_token
 }
 
-export async function exchangeCardLinkToken(bank: AdditionalPlaidCardBank, publicToken: string) {
-  await client.post('/plaid/cards/exchange', { bank, public_token: publicToken })
+export async function exchangeCardLinkToken(publicToken: string, institutionName?: string) {
+  const res = await client.post<{ bank: PlaidCardBank }>('/plaid/cards/exchange', {
+    public_token: publicToken, institution_name: institutionName,
+  })
+  return res.data.bank
 }
 
 export async function configureCardConnection(id: number, importFrom: string, accountIds: number[]) {
   await client.patch(`/plaid/cards/${id}`, { import_from: importFrom, account_ids: accountIds })
 }
 
-export async function refreshCardLinkToken(id: number): Promise<string> {
-  return (await client.post<{ link_token: string }>(`/plaid/cards/${id}/reconnect`)).data.link_token
+export async function refreshCardLinkToken(id: number | 'amex'): Promise<string> {
+  const endpoint = id === 'amex' ? '/plaid/amex/reconnect' : `/plaid/cards/${id}/reconnect`
+  return (await client.post<{ link_token: string }>(endpoint)).data.link_token
 }
 
 export async function syncCardConnection(id: number): Promise<PlaidSyncResult> {

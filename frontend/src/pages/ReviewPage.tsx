@@ -2,10 +2,9 @@ import { Alert, Badge, Button, Card, Group, Loader, Modal, Paper, SimpleGrid, St
 import { IconCheck, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useReducer, useState } from 'react'
-import { batchConfirmTransactions, clearPending, getLastTransactionDate, listUnsynced } from '../api/transactions'
+import { batchConfirmTransactions, clearPending, listUnsynced } from '../api/transactions'
 import SplitControls from '../components/SplitControls'
 import AppleCardImport from '../components/AppleCardImport'
-import PlaidConnections from '../components/PlaidConnections'
 import type { BatchConfirmItem, RowState, SplitType, Transaction } from '../types'
 import { calculateSplit, fmt } from '../utils/calculations'
 import { sourceLabels } from '../utils/transactionSources'
@@ -44,7 +43,6 @@ function reducer(rows: RowState[], action: Action): RowState[] {
 export default function ReviewPage() {
   const queryClient = useQueryClient()
   const pending = useQuery({ queryKey: ['pending'], queryFn: listUnsynced })
-  const lastDate = useQuery({ queryKey: ['last-date'], queryFn: getLastTransactionDate })
   const [rows, dispatch] = useReducer(reducer, [])
   const [clearOpen, setClearOpen] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -81,7 +79,6 @@ export default function ReviewPage() {
         {rows.length > 0 && <Badge size="lg" color="orange" variant="light">{rows.length} pending</Badge>}
       </Group>
 
-      <PlaidConnections latestAmexDate={lastDate.data?.date} onImport={() => setSaved(false)} />
       <AppleCardImport onImport={() => setSaved(false)} />
 
       {saved && rows.length === 0 && <Alert color="green" icon={<IconCheck size={20} />} title="Expenses saved">Your balance and activity are up to date.</Alert>}

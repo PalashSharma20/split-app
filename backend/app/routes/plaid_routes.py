@@ -30,7 +30,8 @@ class ExchangeRequest(BaseModel):
 
 
 class CardExchangeRequest(ExchangeRequest):
-    bank: AdditionalCardBank
+    bank: AdditionalCardBank | None = None
+    institution_name: str | None = Field(default=None, max_length=160)
 
 
 class CardSetup(BaseModel):
@@ -77,6 +78,7 @@ def plaid_status(db: Session = Depends(get_db), current_user: User = Depends(get
     return {
         "configured": configured(),
         "can_link": not settings.PLAID_FETCH_ONLY,
+        "can_reconnect_amex": any(item.connected_by == current_user.id for item in items),
         "environment": settings.PLAID_ENV,
         "connected": bool(items),
         "institutions": [item.institution_name or "American Express" for item in items],
@@ -112,7 +114,19 @@ def _link_token(current_user: User, *, cards_only: bool = False, access_token: s
     return {"link_token": response["link_token"]}
 
 
-def _exchange_item(public_token: str, db: Session, current_user: User, bank: AdditionalCardBank | None = None):
+def _bank_from_institution(name: str) -> AdditionalCardBank | None:
+    if name.strip().casefold() == "american express":
+        return None
+    for bank, label in ADDITIONAL_CARD_BANKS.items():
+        if name.strip().casefold() == label.casefold():
+            return bank
+    raise HTTPException(422, "Choose American Express, Bank of America, Wells Fargo, Capital One, or Discover in Plaid.")
+
+
+def _exchange_item(
+    public_token: str, db: Session, current_user: User, bank: AdditionalCardBank | None = None, *,
+    detect_bank: bool = False,
+):
     exchanged = plaid_post("/item/public_token/exchange", {"public_token": public_token})
     access_token, item_id = exchanged["access_token"], exchanged["item_id"]
     item_data = plaid_post("/item/get", {"access_token": access_token})["item"]
@@ -121,9 +135,17 @@ def _exchange_item(public_token: str, db: Session, current_user: User, bank: Add
     if not institution_name and institution_id:
         institution = plaid_post("/institutions/get_by_id", {"institution_id": institution_id, "country_codes": ["US"]})
         institution_name = institution.get("institution", {}).get("name") or institution_name
+    if detect_bank:
+        bank = _bank_from_institution(institution_name or "")
     expected_name = ADDITIONAL_CARD_BANKS[bank] if bank else "American Express"
     if (institution_name or "").casefold() != expected_name.casefold() and settings.PLAID_ENV != "sandbox":
         raise HTTPException(422, f"Choose {expected_name} in Plaid Link.")
+    # Lock the owner for an individual bank, or a shared user row for AMEX.
+    users = db.query(User.id)
+    if bank is not None:
+        users = users.filter(User.id == current_user.id)
+    users.order_by(User.id).limit(1).with_for_update().one()
+    _already_connected(db, current_user, bank)
     item = db.query(PlaidItem).filter_by(item_id=item_id).first()
     if item is not None and (item.connected_by != current_user.id or item.card_bank != bank):
         raise HTTPException(409, "This bank login is already linked.")
@@ -440,16 +462,24 @@ def card_connections(db: Session = Depends(get_db), current_user: User = Depends
     return [_card_connection_out(db, item, current_user) for item in items]
 
 
-def _already_connected(db: Session, user: User, bank: AdditionalCardBank) -> None:
-    if db.query(PlaidItem.id).filter_by(connected_by=user.id, card_bank=bank).first() is not None:
-        raise HTTPException(409, "You already linked this bank. Use Reconnect for the existing connection.")
+def _already_connected(db: Session, user: User, bank: AdditionalCardBank | None) -> None:
+    lookup = db.query(PlaidItem.id).filter_by(card_bank=bank)
+    if bank is not None:
+        lookup = lookup.filter_by(connected_by=user.id)
+    if lookup.first() is not None:
+        message = (
+            "You already linked this bank. Use Reconnect for the existing connection."
+            if bank is not None else "American Express is already linked as a shared connection."
+        )
+        raise HTTPException(409, message)
 
 
 @router.post("/cards/link-token")
 def create_card_link_token(
-    bank: AdditionalCardBank, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+    bank: AdditionalCardBank | None = None, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
 ):
-    _already_connected(db, current_user, bank)
+    if bank is not None:
+        _already_connected(db, current_user, bank)
     return _link_token(current_user, cards_only=True)
 
 
@@ -457,11 +487,16 @@ def create_card_link_token(
 def exchange_card_token(
     body: CardExchangeRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
 ):
-    # Serialize new links per owner so concurrent exchanges cannot duplicate a connection.
-    db.query(User).filter(User.id == current_user.id).with_for_update().one()
-    _already_connected(db, current_user, body.bank)
-    item = _exchange_item(body.public_token, db, current_user, bank=body.bank)
+    # The Link callback helps reject duplicate Items before exchanging a token.
+    # The institution returned by Plaid's server still determines what is stored.
+    if body.bank is not None:
+        _already_connected(db, current_user, body.bank)
+    elif body.institution_name:
+        _already_connected(db, current_user, _bank_from_institution(body.institution_name))
+    item = _exchange_item(body.public_token, db, current_user, bank=body.bank, detect_bank=body.bank is None)
     db.commit()
+    if item.card_bank is None:
+        return {"bank": "amex"}
     return _card_connection_out(db, item, current_user)
 
 
@@ -470,6 +505,14 @@ def reconnect_cards(
     connection_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
 ):
     item = _card_item(db, connection_id, owner=current_user)
+    return _link_token(current_user, access_token=decrypt_access_token(item.access_token_encrypted))
+
+
+@router.post("/amex/reconnect")
+def reconnect_amex(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    item = db.query(PlaidItem).filter_by(card_bank=None, connected_by=current_user.id).order_by(PlaidItem.id).first()
+    if item is None:
+        raise HTTPException(404, "Only the user who linked American Express can reconnect it.")
     return _link_token(current_user, access_token=decrypt_access_token(item.access_token_encrypted))
 
 
