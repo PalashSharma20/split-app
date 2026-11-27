@@ -1,7 +1,9 @@
 from pydantic import BaseModel, Field, field_validator, model_validator
-from typing import Optional
+from typing import Literal, Optional
 from datetime import date as DateType
 from app.models import SplitType
+
+TransactionSource = Literal["amex", "apple_card", "bofa", "wells_fargo", "capital_one", "discover", "custom", "recurring"]
 
 
 class SplitSuggestion(BaseModel):
@@ -21,6 +23,7 @@ class TransactionOut(BaseModel):
     merchant_key: str
     sub_merchant_key: Optional[str]
     card_member: Optional[str]   # who paid — from the CSV "Card Member" column
+    source: TransactionSource
     you_paid: bool               # True if current user is the card member who paid
     suggestion: SplitSuggestion
 
@@ -73,7 +76,7 @@ class SyncedTransactionOut(BaseModel):
     percent_you: Optional[float] = None
     exact_you: Optional[float] = None
     you_paid: bool
-    source: str  # amex | custom | recurring
+    source: TransactionSource
 
     model_config = {"from_attributes": True}
 

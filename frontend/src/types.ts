@@ -16,6 +16,10 @@ export interface SplitSuggestion {
   confidence: number | null
 }
 
+export type PlaidCardBank = "amex" | "bofa" | "wells_fargo" | "capital_one" | "discover"
+export type AdditionalPlaidCardBank = Exclude<PlaidCardBank, "amex">
+export type TransactionSource = PlaidCardBank | "apple_card" | "custom" | "recurring"
+
 export interface Transaction {
   id: number
   date: string
@@ -25,6 +29,7 @@ export interface Transaction {
   sub_merchant_key: string | null
   card_member: string | null
   paid_by: string
+  source: TransactionSource
   you_paid: boolean
   suggestion: SplitSuggestion
 }
@@ -64,7 +69,7 @@ export interface SyncedTransaction {
   percent_you: number | null
   exact_you: number | null
   you_paid: boolean
-  source: "amex" | "custom" | "recurring"
+  source: TransactionSource
 }
 
 export interface EditTransactionRequest extends ConfirmRequest {
@@ -141,6 +146,7 @@ export interface PlaidAccount {
 
 export interface PlaidStatus {
   configured: boolean
+  can_link?: boolean
   environment: string
   connected: boolean
   institutions: string[]

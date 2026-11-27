@@ -1,13 +1,9 @@
-import { Alert, Badge, Button, Group, Paper, Select, Stack, Text } from '@mantine/core'
-import { IconLink, IconRefresh } from '@tabler/icons-react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { Alert, Button, Group, Paper, Select, Stack, Text } from '@mantine/core'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { isAxiosError } from 'axios'
-import { usePlaidLink } from 'react-plaid-link'
-import { createPlaidLinkToken, discoverPlaidCardholders, exchangePlaidToken, getPlaidStatus, mapPlaidCardholder, syncPlaidTransactions } from '../api/plaid'
+import { discoverPlaidCardholders, mapPlaidCardholder, syncPlaidTransactions } from '../api/plaid'
 import type { PlaidStatus } from '../types'
-
-const TOKEN_KEY = 'split-plaid-link-token'
 
 function getCardholders(status: PlaidStatus) {
   return status.accounts.filter(account => account.account_type === 'credit').flatMap(account => account.cardholders ?? [])
@@ -20,12 +16,12 @@ function needsAssignment(error: unknown) {
     (typeof detail === 'string' && detail.startsWith('An AMEX cardholder needs an assignment.'))
 }
 
-export default function PlaidImport({ onImport }: { onImport: () => void }) {
+export default function AmexPlaidConnection({ data, latestDate, onImport }: {
+  data: PlaidStatus
+  latestDate?: string | null
+  onImport: () => void
+}) {
   const queryClient = useQueryClient()
-  const status = useQuery({ queryKey: ['plaid-status'], queryFn: getPlaidStatus })
-  const [linkToken, setLinkToken] = useState<string | null>(() => {
-    return window.location.search.includes('oauth_state_id') ? localStorage.getItem(TOKEN_KEY) : null
-  })
   const [message, setMessage] = useState<string | null>(null)
   const [showCardholders, setShowCardholders] = useState(false)
   const discover = useMutation({
@@ -34,26 +30,6 @@ export default function PlaidImport({ onImport }: { onImport: () => void }) {
       queryClient.setQueryData(['plaid-status'], result)
       setMessage(getCardholders(result).length ? null : 'Plaid hasn’t returned any cardholders yet. Try Sync again shortly.')
     },
-  })
-  const exchange = useMutation({
-    mutationFn: exchangePlaidToken,
-    onSuccess: result => {
-      localStorage.removeItem(TOKEN_KEY)
-      setLinkToken(null)
-      queryClient.setQueryData(['plaid-status'], result)
-      discover.mutate()
-    },
-  })
-  const link = usePlaidLink({
-    token: linkToken,
-    onSuccess: publicToken => exchange.mutate(publicToken),
-    receivedRedirectUri: window.location.search.includes('oauth_state_id') ? window.location.href : undefined,
-  })
-  useEffect(() => { if (linkToken && link.ready) link.open() }, [linkToken, link.ready, link.open])
-
-  const connect = useMutation({
-    mutationFn: createPlaidLinkToken,
-    onSuccess: token => { localStorage.setItem(TOKEN_KEY, token); setLinkToken(token) },
   })
   const sync = useMutation({
     mutationFn: async (hasCardholders: boolean) => {
@@ -84,32 +60,25 @@ export default function PlaidImport({ onImport }: { onImport: () => void }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['plaid-status'] }),
   })
 
-  if (status.isLoading) return <Text size="sm" c="dimmed" mt="md">Checking Plaid connection…</Text>
-  if (status.isError) return <Alert color="red" mt="md">Couldn’t check the Plaid connection. <Button variant="subtle" size="compact-sm" onClick={() => status.refetch()}>Retry</Button></Alert>
-  if (!status.data?.configured) return <Alert color="orange" mt="md">Plaid isn’t configured on the backend.</Alert>
-  const data = status.data
   const holders = getCardholders(data)
   const needsMapping = holders.some(holder => !holder.payer)
   const creditAccounts = data.accounts.filter(account => account.account_type === 'credit' && account.cardholders?.length)
   const busy = discover.isPending || mapCardholder.isPending || sync.isPending
-  const error = sync.error || mapCardholder.error || discover.error || exchange.error || connect.error
+  const error = sync.error || mapCardholder.error || discover.error
   const detail = isAxiosError(error) ? error.response?.data?.detail : undefined
   return (
-    <Paper withBorder radius="md" p="md" mt="md">
+    <Paper withBorder radius="md" p="md">
       <Group justify="space-between" align="flex-start">
         <div>
-          <Group gap="xs"><Text fw={700}>Plaid connection</Text><Badge variant="light" color={data.connected ? 'green' : 'gray'}>{data.connected ? 'Connected' : data.environment}</Badge></Group>
-          <Text size="xs" c="dimmed">Secure AMEX OAuth and incremental transaction sync</Text>
+          <Text fw={600}>American Express</Text>
+          <Text size="xs" c="dimmed">{latestDate ? `Shared · Latest transaction: ${latestDate}` : 'Shared connection'}</Text>
         </div>
         <Group gap="xs">
-          {!data.connected && <Button variant="default" leftSection={<IconLink size={16} />} loading={connect.isPending || exchange.isPending} onClick={() => connect.mutate()}>Connect AMEX</Button>}
-          {data.connected && <>
-            {holders.length > 0 && !needsMapping && <Button variant="subtle" onClick={() => setShowCardholders(show => !show)}>{showCardholders ? 'Hide cardholders' : 'Cardholders'}</Button>}
-            <Button leftSection={<IconRefresh size={16} />} disabled={busy} loading={sync.isPending || discover.isPending} onClick={() => {
-              discover.reset()
-              sync.mutate(holders.length > 0 && !needsMapping)
-            }}>Sync</Button>
-          </>}
+          {holders.length > 0 && !needsMapping && <Button size="xs" variant="subtle" onClick={() => setShowCardholders(show => !show)}>{showCardholders ? 'Hide cardholders' : 'Cardholders'}</Button>}
+          <Button size="xs" disabled={busy} loading={sync.isPending || discover.isPending} onClick={() => {
+            discover.reset()
+            sync.mutate(holders.length > 0 && !needsMapping)
+          }}>Sync</Button>
         </Group>
       </Group>
       {(showCardholders || needsMapping) && (

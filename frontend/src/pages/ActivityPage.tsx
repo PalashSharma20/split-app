@@ -6,11 +6,16 @@ import { deleteCustomExpense, editTransaction, getSyncedTransactions } from '../
 import SplitControls from '../components/SplitControls'
 import type { SplitType, SyncedTransaction } from '../types'
 import { fmt } from '../utils/calculations'
+import { sourceLabels } from '../utils/transactionSources'
 
 const PAGE_SIZE = 25
 
 function sourceColor(source: SyncedTransaction['source']) {
-  return source === 'amex' ? 'blue' : source === 'recurring' ? 'violet' : 'teal'
+  return source === 'amex' ? 'blue' : source === 'recurring' ? 'violet' : source === 'custom' ? 'teal' : 'indigo'
+}
+
+function canEditDetails(source: SyncedTransaction['source']) {
+  return source === 'custom' || source === 'recurring'
 }
 
 export default function ActivityPage() {
@@ -49,7 +54,7 @@ export default function ActivityPage() {
         split_type: splitType,
         percent_you: splitType === 'percent' ? Number(percent) : null,
         exact_you: splitType === 'exact' ? Number(exact) : null,
-        ...(editing.source === 'amex' ? {} : { description, amount: Number(amount), date }),
+        ...(canEditDetails(editing.source) ? { description, amount: Number(amount), date } : {}),
       })
     },
     onSuccess: async () => {
@@ -84,7 +89,7 @@ export default function ActivityPage() {
                       <Table.Td><Text size="sm" c="dimmed">{tx.date}</Text></Table.Td>
                       <Table.Td><Text size="sm" fw={600}>{tx.description_raw}</Text><Text size="xs" c="dimmed">{tx.merchant_key}</Text></Table.Td>
                       <Table.Td><Text size="sm">{tx.paid_by}</Text></Table.Td>
-                      <Table.Td><Badge color={sourceColor(tx.source)} variant="light">{tx.source}</Badge></Table.Td>
+                      <Table.Td><Badge color={sourceColor(tx.source)} variant="light">{sourceLabels[tx.source]}</Badge></Table.Td>
                       <Table.Td ta="right"><Text fw={700}>{fmt(Number(tx.amount))}</Text></Table.Td>
                       <Table.Td><ActionIcon variant="subtle" aria-label="Edit" onClick={() => openEdit(tx)}><IconEdit size={18} /></ActionIcon></Table.Td>
                     </Table.Tr>
@@ -95,7 +100,7 @@ export default function ActivityPage() {
             <Stack className="activity-mobile" gap={0}>
               {items.map(tx => (
                 <Group key={tx.id} justify="space-between" p="md" wrap="nowrap" className="activity-row" onClick={() => openEdit(tx)}>
-                  <div><Text size="sm" fw={600} lineClamp={1}>{tx.description_raw}</Text><Text size="xs" c="dimmed">{tx.date} · {tx.paid_by}</Text><Badge mt={5} size="xs" color={sourceColor(tx.source)} variant="light">{tx.source}</Badge></div>
+                  <div><Text size="sm" fw={600} lineClamp={1}>{tx.description_raw}</Text><Text size="xs" c="dimmed">{tx.date} · {tx.paid_by}</Text><Badge mt={5} size="xs" color={sourceColor(tx.source)} variant="light">{sourceLabels[tx.source]}</Badge></div>
                   <Text fw={700}>{fmt(Number(tx.amount))}</Text>
                 </Group>
               ))}
@@ -108,11 +113,11 @@ export default function ActivityPage() {
 
       <Modal opened={editing !== null} onClose={() => setEditing(null)} title="Edit expense" centered>
         {editing && <Stack>
-          {editing.source !== 'amex' ? (
+          {canEditDetails(editing.source) ? (
             <><TextInput label="Description" value={description} onChange={event => setDescription(event.currentTarget.value)} /><SimpleGrid cols={2}><NumberInput label="Amount" prefix="$" min={0.01} value={amount} onChange={setAmount} /><TextInput label="Date" type="date" value={date} onChange={event => setDate(event.currentTarget.value)} /></SimpleGrid></>
-          ) : <Text size="sm" c="dimmed">AMEX statement details are preserved; you can change the payer and split.</Text>}
+          ) : <Text size="sm" c="dimmed">You can edit the payer and split for statement imports.</Text>}
           <Select label="Paid by" value={payer} allowDeselect={false} data={[{ label: 'You', value: 'you' }, { label: 'Other person', value: 'other' }]} onChange={value => setPayer(value as 'you' | 'other')} />
-          <SplitControls splitType={splitType} percent={percent} exact={exact} amount={Number(amount)} allowPersonal onSplitType={setSplitType} onPercent={setPercent} onExact={setExact} />
+          <SplitControls splitType={splitType} percent={percent} exact={exact} amount={Math.abs(Number(amount))} allowPersonal onSplitType={setSplitType} onPercent={setPercent} onExact={setExact} />
           <Group justify="space-between">
             {editing.source === 'custom' ? <Button color="red" variant="subtle" leftSection={<IconTrash size={17} />} loading={remove.isPending} onClick={() => remove.mutate()}>Delete</Button> : <span />}
             <Group><Button variant="default" onClick={() => setEditing(null)}>Cancel</Button><Button loading={save.isPending} onClick={() => save.mutate()}>Save</Button></Group>

@@ -22,6 +22,8 @@ def _base_url() -> str:
 def plaid_post(path: str, payload: dict) -> dict:
     if not configured():
         raise HTTPException(status_code=503, detail="Plaid is not configured")
+    if settings.PLAID_FETCH_ONLY and path not in {"/transactions/sync", "/transactions/get"}:
+        raise HTTPException(status_code=403, detail="This local test only fetches transactions from existing Plaid connections.")
     body = {"client_id": settings.PLAID_CLIENT_ID, "secret": settings.PLAID_SECRET, **payload}
     try:
         response = requests.post(f"{_base_url()}{path}", json=body, timeout=45)

@@ -51,6 +51,9 @@ class Transaction(Base):
     recurring_expense_id = Column(Integer, ForeignKey("recurring_expenses.id"), nullable=True)
     plaid_transaction_id = Column(String, unique=True, index=True, nullable=True)
     plaid_account_id = Column(String, index=True, nullable=True)
+    plaid_card_bank = Column(String, nullable=True)
+    apple_card_owner_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    apple_cleared_on = Column(Date, nullable=True)
     uploaded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     synced = Column(Boolean, default=False, nullable=False)
     splitwise_expense_id = Column(String, nullable=True)
@@ -131,6 +134,8 @@ class PlaidItem(Base):
     access_token_encrypted = Column(String, nullable=False)
     cursor = Column(String, nullable=True)
     institution_name = Column(String, nullable=True)
+    card_bank = Column(String, nullable=True)  # null for the shared AMEX feed
+    import_from = Column(Date, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

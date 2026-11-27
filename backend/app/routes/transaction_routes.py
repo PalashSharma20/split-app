@@ -77,7 +77,7 @@ def list_synced(
             percent_you=percent_you,
             exact_you=exact_you,
             you_paid=_you_paid(tx, current_user, other_user) if other_user else True,
-            source="recurring" if tx.recurring_expense_id else "custom" if tx.is_custom else "amex",
+            source=_transaction_source(tx),
         ))
 
     return SyncedPage(items=items, total=total, has_more=(offset + limit) < total)
@@ -92,6 +92,8 @@ def last_transaction_date(
     latest_amex_date = db.query(func.max(Transaction.date)).filter(
         Transaction.is_custom.is_(False),
         Transaction.recurring_expense_id.is_(None),
+        Transaction.apple_card_owner_id.is_(None),
+        Transaction.plaid_card_bank.is_(None),
     ).scalar()
     return {"date": latest_amex_date.isoformat() if latest_amex_date else None}
 
@@ -328,10 +330,10 @@ def edit_transaction(
     if body.split_type == SplitType.already_added:
         raise HTTPException(status_code=422, detail="Already recorded is only for legacy imports")
 
-    # Imported AMEX records are an audit of the statement, so only their
+    # Imported card records are an audit of the statement, so only their
     # allocation can change. Local entries may be corrected in full.
     if not tx.is_custom and any(value is not None for value in (body.description, body.amount, body.date)):
-        raise HTTPException(status_code=422, detail="AMEX amount, date, and description cannot be edited")
+        raise HTTPException(status_code=422, detail="Imported card amount, date, and description cannot be edited")
     if tx.is_custom:
         if body.description is not None:
             normalized, merchant, sub = parse_description(body.description)
@@ -345,7 +347,7 @@ def edit_transaction(
             tx.date = body.date
 
     total = float(tx.amount)
-    if body.split_type == SplitType.exact and (body.exact_you is None or body.exact_you > total):
+    if body.split_type == SplitType.exact and (body.exact_you is None or body.exact_you > abs(total)):
         raise HTTPException(status_code=422, detail="Exact share must not exceed the expense amount")
     try:
         you_owed, other_owed = calculate_split(body.split_type, total, body.percent_you, body.exact_you)
@@ -416,7 +418,12 @@ def _calculate_balance(db: Session, current_user: User, generate: bool) -> Balan
     row = db.query(
         func.sum(case((Transaction.account_number == your_account, Transaction.amount), else_=0)).label("your_total"),
         func.sum(case((Transaction.account_number == other_account, Transaction.amount), else_=0)).label("other_total"),
-    ).filter(Transaction.synced == True, Transaction.is_custom == False).one()
+    ).filter(
+        Transaction.synced.is_(True),
+        Transaction.is_custom.is_(False),
+        Transaction.apple_card_owner_id.is_(None),
+        Transaction.plaid_card_bank.is_(None),
+    ).one()
 
     latest_history_ids = (
         select(func.max(SplitHistory.id))
@@ -635,6 +642,16 @@ def _you_paid(tx: Transaction, current_user: User, other_user: User) -> bool:
     return payer.id == current_user.id
 
 
+def _transaction_source(tx: Transaction):
+    if tx.apple_card_owner_id is not None:
+        return "apple_card"
+    if tx.plaid_card_bank:
+        return tx.plaid_card_bank
+    if tx.recurring_expense_id:
+        return "recurring"
+    return "custom" if tx.is_custom else "amex"
+
+
 def _tx_to_out(db: Session, tx: Transaction, current_user: User) -> TransactionOut:
     other_user = db.query(User).filter(User.id != current_user.id).first()
 
@@ -651,6 +668,7 @@ def _tx_to_out(db: Session, tx: Transaction, current_user: User) -> TransactionO
         merchant_key=tx.merchant_key,
         sub_merchant_key=tx.sub_merchant_key,
         card_member=tx.card_member,
+        source=_transaction_source(tx),
         you_paid=_you_paid(tx, current_user, other_user) if other_user else True,
         suggestion=SplitSuggestion(**suggestion_data),
     )

@@ -4,9 +4,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useReducer, useState } from 'react'
 import { batchConfirmTransactions, clearPending, getLastTransactionDate, listUnsynced } from '../api/transactions'
 import SplitControls from '../components/SplitControls'
-import PlaidImport from '../components/PlaidImport'
+import AppleCardImport from '../components/AppleCardImport'
+import PlaidConnections from '../components/PlaidConnections'
 import type { BatchConfirmItem, RowState, SplitType, Transaction } from '../types'
 import { calculateSplit, fmt } from '../utils/calculations'
+import { sourceLabels } from '../utils/transactionSources'
 
 type Action =
   | { type: 'set'; rows: RowState[] }
@@ -79,11 +81,8 @@ export default function ReviewPage() {
         {rows.length > 0 && <Badge size="lg" color="orange" variant="light">{rows.length} pending</Badge>}
       </Group>
 
-      <Card withBorder radius="lg" p="lg">
-        <Text fw={700}>Import AMEX transactions</Text>
-        {lastDate.data?.date && <Text size="xs" c="dimmed">Latest AMEX transaction: {lastDate.data.date}</Text>}
-        <PlaidImport onImport={() => setSaved(false)} />
-      </Card>
+      <PlaidConnections latestAmexDate={lastDate.data?.date} onImport={() => setSaved(false)} />
+      <AppleCardImport onImport={() => setSaved(false)} />
 
       {saved && rows.length === 0 && <Alert color="green" icon={<IconCheck size={20} />} title="Expenses saved">Your balance and activity are up to date.</Alert>}
 
@@ -119,7 +118,7 @@ function ExpenseReviewCard({ row, dispatch }: { row: RowState; dispatch: React.D
       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
         <Stack gap={6}>
           <Group justify="space-between" align="flex-start" wrap="nowrap"><div><Text fw={700} size="sm">{row.tx.description_raw}</Text><Text size="xs" c="dimmed">{row.tx.date} · {row.tx.you_paid ? 'You paid' : row.tx.card_member ?? 'They paid'}</Text></div><Text fw={800}>{fmt(Number(row.tx.amount))}</Text></Group>
-          <Group gap="xs"><Badge variant="light" color={row.tx.suggestion.confidence == null ? 'orange' : 'gray'}>{row.tx.suggestion.confidence == null ? 'No history' : `${Math.round(row.tx.suggestion.confidence * 100)}% match`}</Badge><Text size="xs" c="dimmed">{row.tx.merchant_key}</Text></Group>
+          <Group gap="xs">{row.tx.source && <Badge variant="light" color="indigo">{sourceLabels[row.tx.source]}</Badge>}<Badge variant="light" color={row.tx.suggestion.confidence == null ? 'orange' : 'gray'}>{row.tx.suggestion.confidence == null ? 'No history' : `${Math.round(row.tx.suggestion.confidence * 100)}% match`}</Badge><Text size="xs" c="dimmed">{row.tx.merchant_key}</Text></Group>
           {!isPersonal && <Text size="sm" fw={600} c={theyOwe ? 'teal' : 'indigo'}>{theyOwe ? `${fmt(Math.abs(row.otherOwed))} owed to you` : `${fmt(Math.abs(row.youOwed))} you owe`}</Text>}
         </Stack>
         <SplitControls splitType={row.splitType} percent={row.percentYou} exact={row.exactYou} amount={Math.abs(Number(row.tx.amount))} allowPersonal onSplitType={value => dispatch({ type: 'split', id: row.tx.id, value })} onPercent={value => dispatch({ type: 'percent', id: row.tx.id, value })} onExact={value => dispatch({ type: 'exact', id: row.tx.id, value })} />

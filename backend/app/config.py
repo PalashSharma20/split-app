@@ -43,6 +43,7 @@ class Settings:
     PLAID_ENV: str = os.getenv("PLAID_ENV", "sandbox")
     PLAID_REDIRECT_URI: str | None = os.getenv("PLAID_REDIRECT_URI")
     PLAID_WEBHOOK_URL: str | None = os.getenv("PLAID_WEBHOOK_URL")
+    PLAID_FETCH_ONLY: bool = os.getenv("PLAID_FETCH_ONLY") == "1"
 
 
 settings = Settings()

@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import settings
-from app.routes import transaction_routes, auth_routes, plaid_routes
+from app.routes import apple_card_routes, transaction_routes, auth_routes, plaid_routes
 
 _is_prod = settings.FRONTEND_URL.startswith("https://")
 
@@ -33,5 +33,6 @@ app.add_middleware(
 )
 
 app.include_router(auth_routes.router, prefix="/auth", tags=["auth"])
+app.include_router(apple_card_routes.router, prefix="/transactions/apple-card", tags=["apple-card"])
 app.include_router(transaction_routes.router, prefix="/transactions", tags=["transactions"])
 app.include_router(plaid_routes.router, prefix="/plaid", tags=["plaid"])
