@@ -128,6 +128,12 @@ export interface RecurringExpense {
   exact_you: number | null
 }
 
+export interface PlaidCardholder {
+  id: number
+  label: string
+  payer: "you" | "other" | null
+}
+
 export interface PlaidAccount {
   id: number
   account_id: string
@@ -136,7 +142,7 @@ export interface PlaidAccount {
   mask: string | null
   account_type: string | null
   subtype: string | null
-  payer: "you" | "other" | null
+  cardholders: PlaidCardholder[]
 }
 
 export interface PlaidStatus {

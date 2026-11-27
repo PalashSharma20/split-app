@@ -44,6 +44,7 @@ export default defineConfig({
       // cookie is set same-origin (localhost) and avoids cross-site cookie blocks.
       '/auth': { target: 'https://split-app-api.fly.dev', changeOrigin: true },
       '/transactions': { target: 'https://split-app-api.fly.dev', changeOrigin: true },
+      '/plaid': { target: 'https://split-app-api.fly.dev', changeOrigin: true },
     },
   },
 })

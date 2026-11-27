@@ -1,5 +1,5 @@
 import client from './client'
-import type { PlaidAccount, PlaidStatus, PlaidSyncResult } from '../types'
+import type { PlaidCardholder, PlaidStatus, PlaidSyncResult } from '../types'
 
 export async function getPlaidStatus(): Promise<PlaidStatus> {
   const res = await client.get<PlaidStatus>('/plaid/status')
@@ -16,8 +16,13 @@ export async function exchangePlaidToken(publicToken: string): Promise<PlaidStat
   return res.data
 }
 
-export async function mapPlaidAccount(accountId: string, payer: 'you' | 'other'): Promise<PlaidAccount> {
-  const res = await client.patch<PlaidAccount>(`/plaid/accounts/${accountId}/payer`, { payer })
+export async function discoverPlaidCardholders(): Promise<PlaidStatus> {
+  const res = await client.post<PlaidStatus>('/plaid/cardholders/discover')
+  return res.data
+}
+
+export async function mapPlaidCardholder(cardholderId: number, payer: 'you' | 'other'): Promise<PlaidCardholder> {
+  const res = await client.patch<PlaidCardholder>(`/plaid/cardholders/${cardholderId}/payer`, { payer })
   return res.data
 }
 

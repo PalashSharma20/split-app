@@ -3,12 +3,12 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
-from app.models import PlaidAccount, PlaidItem, SplitHistory, SplitType, Transaction, User
+from app.models import PlaidAccount, PlaidCardholder, PlaidItem, SplitHistory, SplitType, Transaction, User
 from app.utils.normalization import amount_to_bucket, is_payment_transaction, parse_description
 from app.utils.plaid import configured, decrypt_access_token, encrypt_access_token, plaid_post
 
@@ -27,6 +27,14 @@ def _name(user: User) -> str:
     return settings.USER_DISPLAY_NAMES.get(user.email) or user.display_name or user.email.split("@")[0]
 
 
+def _cardholder_out(cardholder: PlaidCardholder, current_user: User) -> dict:
+    return {
+        "id": cardholder.id,
+        "label": cardholder.label,
+        "payer": "you" if cardholder.payer_id == current_user.id else "other" if cardholder.payer_id else None,
+    }
+
+
 def _account_out(account: PlaidAccount, current_user: User) -> dict:
     return {
         "id": account.id,
@@ -36,7 +44,7 @@ def _account_out(account: PlaidAccount, current_user: User) -> dict:
         "mask": account.mask,
         "account_type": account.account_type,
         "subtype": account.subtype,
-        "payer": "you" if account.payer_id == current_user.id else "other" if account.payer_id else None,
+        "cardholders": [_cardholder_out(holder, current_user) for holder in account.cardholders],
     }
 
 
@@ -44,7 +52,7 @@ def _account_out(account: PlaidAccount, current_user: User) -> dict:
 def plaid_status(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     other = db.query(User).filter(User.id != current_user.id).first()
     items = db.query(PlaidItem).order_by(PlaidItem.id).all()
-    accounts = db.query(PlaidAccount).filter_by(active=True).order_by(PlaidAccount.name).all()
+    accounts = db.query(PlaidAccount).options(selectinload(PlaidAccount.cardholders)).filter_by(active=True).order_by(PlaidAccount.name).all()
     return {
         "configured": configured(),
         "environment": settings.PLAID_ENV,
@@ -111,42 +119,93 @@ def exchange_public_token(
     return plaid_status(db, current_user)
 
 
-@router.patch("/accounts/{account_id}/payer")
-def map_account_payer(
-    account_id: str,
+def _credit_accounts(db: Session) -> dict[str, PlaidAccount]:
+    accounts = db.query(PlaidAccount).options(selectinload(PlaidAccount.cardholders))
+    return {account.account_id: account for account in accounts.filter_by(active=True, account_type="credit")}
+
+
+def _posted_transactions(page: dict):
+    for raw in (*page.get("added", []), *page.get("modified", [])):
+        if not raw.get("pending"):
+            yield raw
+
+
+def _cardholder_label(raw: dict) -> str:
+    return " ".join((raw.get("account_owner") or "").split())
+
+
+def _transaction_pages(item: PlaidItem, cursor: str | None):
+    token = decrypt_access_token(item.access_token_encrypted)
+    while True:
+        payload = {
+            "access_token": token,
+            "count": 500,
+            "options": {"include_original_description": True},
+        }
+        if cursor:
+            payload["cursor"] = cursor
+        page = plaid_post("/transactions/sync", payload)
+        yield page
+        if not page.get("has_more"):
+            break
+        cursor = page["next_cursor"]
+
+
+def _locked_items(db: Session) -> list[PlaidItem]:
+    return db.query(PlaidItem).order_by(PlaidItem.id).with_for_update().all()
+
+
+@router.post("/cardholders/discover")
+def discover_cardholders(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    items = _locked_items(db)
+    accounts = _credit_accounts(db)
+    known = {(account.id, holder.label_key) for account in accounts.values() for holder in account.cardholders}
+    for item in items:
+        # Read the full feed so connections that already synced can still discover cardholders.
+        for page in _transaction_pages(item, None):
+            for raw in _posted_transactions(page):
+                account = accounts.get(raw["account_id"])
+                label = _cardholder_label(raw)
+                if account is None or not label:
+                    continue
+                key = (account.id, label.casefold())
+                if key not in known:
+                    db.add(PlaidCardholder(plaid_account_id=key[0], label_key=key[1], label=label))
+                    known.add(key)
+    db.commit()
+    return plaid_status(db, current_user)
+
+
+@router.patch("/cardholders/{cardholder_id}/payer")
+def map_cardholder_payer(
+    cardholder_id: int,
     body: PayerRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     if body.payer not in {"you", "other"}:
         raise HTTPException(status_code=422, detail="payer must be you or other")
-    account = db.query(PlaidAccount).filter_by(account_id=account_id, active=True).first()
-    if account is None:
-        raise HTTPException(status_code=404, detail="Plaid account not found")
+    _locked_items(db)
+    cardholder = db.query(PlaidCardholder).join(PlaidAccount).filter(
+        PlaidCardholder.id == cardholder_id, PlaidAccount.active.is_(True),
+        PlaidAccount.account_type == "credit",
+    ).first()
+    if cardholder is None:
+        raise HTTPException(status_code=404, detail="Plaid cardholder not found")
     other = db.query(User).filter(User.id != current_user.id).first()
     if other is None:
         raise HTTPException(status_code=500, detail="Could not find the second user")
-    account.payer_id = current_user.id if body.payer == "you" else other.id
-    payer = current_user if body.payer == "you" else other
-    # Account mapping is the source of truth. Correct previously imported rows
-    # too, so a mistaken assignment can be fixed without reimporting.
-    for tx in db.query(Transaction).filter_by(plaid_account_id=account.account_id).all():
-        tx.payer_id = payer.id
-        tx.card_member = _name(payer)
-        tx.account_number = payer.amex_account_number
+    cardholder.payer_id = current_user.id if body.payer == "you" else other.id
     db.commit()
-    return _account_out(account, current_user)
+    return _cardholder_out(cardholder, current_user)
 
 
-def _upsert_transaction(db: Session, raw: dict, account: PlaidAccount, connected_by: int) -> tuple[str, Transaction | None]:
-    if raw.get("pending"):
-        return "skipped", None
+def _upsert_transaction(db: Session, raw: dict, payer: User, connected_by: int) -> str:
     transaction_id = raw["transaction_id"]
     existing = db.query(Transaction).filter_by(plaid_transaction_id=transaction_id).first()
     description = raw.get("original_description") or raw.get("merchant_name") or raw.get("name") or "Unknown"
     normalized, merchant, sub = parse_description(description)
     amount = float(raw["amount"])
-    payer = db.get(User, account.payer_id)
     if existing is not None:
         if not existing.synced:
             existing.date = datetime.strptime(raw["date"], "%Y-%m-%d").date()
@@ -156,12 +215,15 @@ def _upsert_transaction(db: Session, raw: dict, account: PlaidAccount, connected
             existing.sub_merchant_key = sub
             existing.amount = str(amount)
             existing.category = (raw.get("personal_finance_category") or {}).get("primary")
-        return "updated", existing
+            existing.payer_id = payer.id
+            existing.card_member = _name(payer)
+            existing.account_number = payer.amex_account_number
+        return "updated"
     is_payment = is_payment_transaction(description)
     tx = Transaction(
         amex_reference=f"plaid:{transaction_id}",
         plaid_transaction_id=transaction_id,
-        plaid_account_id=account.account_id,
+        plaid_account_id=raw["account_id"],
         date=datetime.strptime(raw["date"], "%Y-%m-%d").date(),
         description_raw=description,
         description_normalized=normalized,
@@ -187,56 +249,56 @@ def _upsert_transaction(db: Session, raw: dict, account: PlaidAccount, connected
             split_for_user_id=payer.id,
             amount_bucket=amount_to_bucket(amount),
         ))
-    return "inserted", tx
+    return "inserted"
 
 
 @router.post("/sync")
 def sync_transactions(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    accounts = db.query(PlaidAccount).filter_by(active=True).all()
-    mapped = {account.account_id: account for account in accounts if account.payer_id}
-    credit_accounts = [account for account in accounts if account.account_type == "credit"]
-    if not credit_accounts:
+    items = _locked_items(db)
+    accounts = _credit_accounts(db)
+    if not accounts:
         raise HTTPException(status_code=409, detail="Connect an AMEX credit account first")
-    unmapped = [account.name for account in credit_accounts if not account.payer_id]
-    if unmapped:
-        raise HTTPException(status_code=409, detail=f"Choose a card member for: {', '.join(unmapped)}")
+    mappings = {
+        (account.account_id, holder.label_key): holder.payer_id
+        for account in accounts.values()
+        for holder in account.cardholders
+        if holder.payer_id
+    }
     counts = {"inserted": 0, "updated": 0, "removed": 0, "skipped": 0}
     # Existing CSV imports are considered complete through their latest date.
     # On the first Plaid sync, skip older history so the 24-month backfill does
     # not duplicate the ledger. Later syncs use Plaid's cursor exclusively.
     csv_cutoff = db.query(func.max(Transaction.date)).filter(
         Transaction.is_custom == False,
+        Transaction.recurring_expense_id.is_(None),
         Transaction.plaid_transaction_id.is_(None),
     ).scalar()
-    for item in db.query(PlaidItem).all():
-        access_token = decrypt_access_token(item.access_token_encrypted)
-        cursor, has_more = item.cursor, True
-        initial_sync = cursor is None
-        while has_more:
-            payload = {"access_token": access_token, "options": {"include_original_description": True}}
-            if cursor:
-                payload["cursor"] = cursor
-            response = plaid_post("/transactions/sync", payload)
-            for raw in [*response.get("added", []), *response.get("modified", [])]:
+    for item in items:
+        initial_sync = item.cursor is None
+        for response in _transaction_pages(item, item.cursor):
+            changed = response.get("added", []) + response.get("modified", [])
+            for raw in changed:
                 raw_date = datetime.strptime(raw["date"], "%Y-%m-%d").date()
-                if initial_sync and csv_cutoff and raw_date <= csv_cutoff:
+                if raw.get("pending") or raw["account_id"] not in accounts or (
+                    initial_sync and csv_cutoff and raw_date <= csv_cutoff
+                ):
                     counts["skipped"] += 1
                     continue
-                account = mapped.get(raw.get("account_id"))
-                if account is None:
-                    counts["skipped"] += 1
-                    continue
-                action, _ = _upsert_transaction(db, raw, account, item.connected_by)
+                label = _cardholder_label(raw)
+                if not label:
+                    raise HTTPException(status_code=409, detail="Plaid returned a transaction without a cardholder. Use the AMEX CSV for this batch.")
+                payer_id = mappings.get((raw["account_id"], label.casefold()))
+                if payer_id is None:
+                    raise HTTPException(status_code=409, detail="An AMEX cardholder needs an assignment. Find cardholders and assign each person before syncing.")
+                action = _upsert_transaction(db, raw, db.get(User, payer_id), item.connected_by)
                 counts[action] += 1
             for removed in response.get("removed", []):
                 tx = db.query(Transaction).filter_by(plaid_transaction_id=removed["transaction_id"]).first()
                 if tx and not tx.synced:
                     db.delete(tx)
                     counts["removed"] += 1
-            cursor = response["next_cursor"]
-            has_more = response.get("has_more", False)
-        item.cursor = cursor
-        db.commit()
+            item.cursor = response["next_cursor"]
+    db.commit()
     return counts
 
 

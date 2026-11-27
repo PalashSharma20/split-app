@@ -148,3 +148,18 @@ class PlaidAccount(Base):
     payer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+    cardholders = relationship("PlaidCardholder", order_by="PlaidCardholder.label")
+
+
+class PlaidCardholder(Base):
+    __tablename__ = "plaid_cardholders"
+    __table_args__ = (
+        Index("ix_plaid_cardholders_account_label", "plaid_account_id", "label_key", unique=True),
+    )
+
+    id = Column(Integer, primary_key=True)
+    plaid_account_id = Column(Integer, ForeignKey("plaid_accounts.id"), nullable=False)
+    label = Column(String, nullable=False)
+    label_key = Column(String, nullable=False)
+    payer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
