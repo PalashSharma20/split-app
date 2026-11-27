@@ -1,4 +1,5 @@
 from datetime import datetime
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -134,6 +135,27 @@ def _cardholder_label(raw: dict) -> str:
     return " ".join((raw.get("account_owner") or "").split())
 
 
+def _name_key(value: str | None) -> str:
+    return " ".join(re.findall(r"[^\W\d_]+", (value or "").casefold()))
+
+
+def _match_cardholder(label: str, users: list[User]) -> int | None:
+    name = _name_key(label)
+    numbers = re.findall(r"[0-9]+", label)
+    if not name or len(numbers) != 1 or len(numbers[0]) not in {4, 5}:
+        return None
+    suffix = numbers[0]
+    name_matches = [
+        user.id for user in users
+        if name in {_name_key(user.display_name), _name_key(settings.USER_DISPLAY_NAMES.get(user.email))}
+    ]
+    card_matches = [
+        user.id for user in users
+        if user.amex_account_number and user.amex_account_number.endswith(suffix)
+    ]
+    return name_matches[0] if len(name_matches) == 1 and name_matches == card_matches else None
+
+
 def _transaction_pages(item: PlaidItem, cursor: str | None):
     token = decrypt_access_token(item.access_token_encrypted)
     while True:
@@ -159,7 +181,15 @@ def _locked_items(db: Session) -> list[PlaidItem]:
 def discover_cardholders(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     items = _locked_items(db)
     accounts = _credit_accounts(db)
-    known = {(account.id, holder.label_key) for account in accounts.values() for holder in account.cardholders}
+    known = {
+        (account.id, holder.label_key): holder
+        for account in accounts.values()
+        for holder in account.cardholders
+    }
+    users = db.query(User).all()
+    for holder in known.values():
+        if holder.payer_id is None:
+            holder.payer_id = _match_cardholder(holder.label, users)
     for item in items:
         # Read the full feed so connections that already synced can still discover cardholders.
         for page in _transaction_pages(item, None):
@@ -170,8 +200,12 @@ def discover_cardholders(db: Session = Depends(get_db), current_user: User = Dep
                     continue
                 key = (account.id, label.casefold())
                 if key not in known:
-                    db.add(PlaidCardholder(plaid_account_id=key[0], label_key=key[1], label=label))
-                    known.add(key)
+                    holder = PlaidCardholder(
+                        plaid_account_id=account.id, label_key=key[1], label=label,
+                        payer_id=_match_cardholder(label, users),
+                    )
+                    db.add(holder)
+                    known[key] = holder
     db.commit()
     return plaid_status(db, current_user)
 
@@ -286,10 +320,13 @@ def sync_transactions(db: Session = Depends(get_db), current_user: User = Depend
                     continue
                 label = _cardholder_label(raw)
                 if not label:
-                    raise HTTPException(status_code=409, detail="Plaid returned a transaction without a cardholder. Use the AMEX CSV for this batch.")
+                    raise HTTPException(status_code=409, detail="Plaid returned a transaction without a cardholder. Sync stopped before importing the batch.")
                 payer_id = mappings.get((raw["account_id"], label.casefold()))
                 if payer_id is None:
-                    raise HTTPException(status_code=409, detail="An AMEX cardholder needs an assignment. Find cardholders and assign each person before syncing.")
+                    raise HTTPException(status_code=409, detail={
+                        "code": "CARDHOLDER_ASSIGNMENT_REQUIRED",
+                        "message": "An AMEX cardholder needs an assignment before syncing.",
+                    })
                 action = _upsert_transaction(db, raw, db.get(User, payer_id), item.connected_by)
                 counts[action] += 1
             for removed in response.get("removed", []):

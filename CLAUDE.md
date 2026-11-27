@@ -1,6 +1,6 @@
 # Split App — Codebase Reference
 
-A personal web app for two users to review AMEX transactions, split expenses, and push them to Splitwise. Includes a memory system that learns split preferences per merchant over time.
+A personal web app for two users to import AMEX transactions through Plaid and split expenses in a shared ledger. It learns split preferences per merchant over time.
 
 ---
 
@@ -24,7 +24,7 @@ split-app/
 - **SQLite** (Postgres-ready schema)
 - **Authlib** for Google OAuth
 - **itsdangerous** session cookies (HttpOnly, 7-day expiry)
-- **requests** for Splitwise REST API
+- **requests** for the Plaid API
 
 ### Frontend
 - **React** 19 + **Vite**
@@ -53,10 +53,9 @@ split-app/
 | `backend/app/utils/normalization.py` | AMEX description → merchant keys |
 | `backend/app/utils/suggestion.py` | Recency-weighted split suggestion |
 | `backend/app/utils/calculations.py` | Split amount math |
-| `backend/app/utils/splitwise.py` | Splitwise API wrapper |
+| `backend/app/routes/plaid_routes.py` | AMEX connection, cardholder assignment, and sync |
 | `backend/alembic/versions/0001_initial_schema.py` | DB schema |
 | `backend/alembic/versions/0002_seed_users.py` | Seeds 2 users from env vars |
-| `backend/scripts/match_amex_to_splitwise.py` | Local script: match AMEX CSV to Splitwise history → enriched CSV |
 
 ### Frontend
 | Path | Purpose |
@@ -95,7 +94,7 @@ split-app/
 - `id`, `transaction_id` (fk), `merchant_key`, `sub_merchant_key`
 - `split_type` (enum), `percent_you`, `exact_you`, `split_for_user_id` (fk users), `created_at`
 - `split_for_user_id` records whose perspective the `*_you` fields use, so either user can view the same ledger correctly.
-- Every confirmed Splitwise push writes a row here automatically.
+- Confirmed expense splits write a row here automatically.
 
 ---
 
@@ -107,8 +106,8 @@ full_you      # You owe all
 full_other    # Other person owes all
 percent       # You owe total * (percent_you / 100)
 exact         # You owe exact_you
-personal      # Skip Splitwise, record in history only
-already_added # Skip Splitwise AND history (already in Splitwise manually)
+personal      # Record in history without splitting
+already_added # Legacy marker that skips ledger and history
 ```
 
 ---
@@ -150,15 +149,18 @@ Defined in `backend/app/utils/normalization.py → amount_to_bucket()`. Stored i
 - `GET /auth/me` — Returns current user or 401
 
 ### Transactions (`/transactions`)
-- `POST /transactions/upload` — Upload AMEX CSV; returns unsynced transactions with suggestions (10 MB limit)
 - `GET /transactions/` — List unsynced transactions with split suggestions
 - `GET /transactions/history` — Synced transactions (paginated, 25/page)
-- `GET /transactions/last-date` — Date of most recent transaction
+- `GET /transactions/last-date` — Date of most recent imported AMEX transaction
 - `POST /transactions/{id}/confirm` — Save one reviewed split to the local ledger
 - `POST /transactions/batch-confirm` — Atomically confirm a reviewed group of expenses
-- `POST /transactions/import-historical?confirm=wipe` — Wipe all data and bulk-import from enriched CSV (see below)
 - `DELETE /transactions/pending` — Delete all unsynced transactions
-- `GET /transactions/fetch-amex?start_date=YYYY-MM-DD` — (dev-only) Fetch AMEX CSV via Chrome cookies, returns raw CSV
+
+### Plaid (`/plaid`)
+- `GET /plaid/status` — Connection and cardholder assignments
+- `POST /plaid/link-token` and `POST /plaid/exchange` — Connect an AMEX account
+- `POST /plaid/cardholders/discover` and `PATCH /plaid/cardholders/{id}/payer` — Discover and assign cardholders
+- `POST /plaid/sync` — Import posted transactions using the saved cursor
 
 ---
 
@@ -171,14 +173,17 @@ SECRET_KEY=<session signing key>
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 FRONTEND_URL=https://<netlify-url>
-SPLITWISE_API_KEY=
-SPLITWISE_GROUP_ID=
 USER_1_EMAIL=
-USER_1_SPLITWISE_ID=
+USER_1_NAME=
 USER_1_AMEX_ACCOUNT=-XXXXX
 USER_2_EMAIL=
-USER_2_SPLITWISE_ID=
+USER_2_NAME=
 USER_2_AMEX_ACCOUNT=-YYYYY
+PLAID_CLIENT_ID=
+PLAID_SECRET=
+PLAID_ENV=sandbox
+PLAID_REDIRECT_URI=
+PLAID_WEBHOOK_URL=
 HISTORY_WINDOW=10       # optional, default 10
 DECAY_LAMBDA=0.3        # optional, default 0.3
 ```
@@ -186,27 +191,20 @@ DECAY_LAMBDA=0.3        # optional, default 0.3
 ### Frontend
 ```
 VITE_API_BASE_URL=           # empty — all API calls use relative paths, proxied to fly.dev
-VITE_API_DIRECT_URL=https://split-app-api.fly.dev  # used only for full-page OAuth redirect
-```
-
-### Dev-only (backend `.env`)
-```
-AMEX_ACCOUNT_KEY=            # AMEX account key for local CSV fetch
-DEV_AUTO_LOGIN_EMAIL=        # (optional) skip Google OAuth for local dev
+VITE_API_DIRECT_URL=https://split-app-api.fly.dev  # OAuth origin and Vite proxy target
 ```
 
 ---
 
 ## Proxy Architecture
 
-All API calls (`/auth/*`, `/transactions/*`) are proxied through the same origin as the
+All API calls (`/auth/*`, `/transactions/*`, `/plaid/*`) are proxied through the same origin as the
 frontend so that auth cookies are first-party (avoids cross-site cookie blocks).
 
 | Environment | Proxy | Config |
 |-------------|-------|--------|
-| Dev (Vite) | `/auth`, `/transactions` → `https://split-app-api.fly.dev` | `vite.config.ts` |
-| Dev (Vite) | `/api` → `http://localhost:8000` (local-only endpoints) | `vite.config.ts` |
-| Prod (Netlify) | `/auth/*`, `/transactions/*` → `https://split-app-api.fly.dev` | `netlify.toml` |
+| Dev (Vite) | Fly by default, or the backend set in `VITE_API_DIRECT_URL` | `vite.config.ts` |
+| Prod (Netlify) | `https://split-app-api.fly.dev` | `netlify.toml` |
 
 The OAuth login redirect (`window.location.href`) goes directly to fly.dev via
 `VITE_API_DIRECT_URL` because OAuth callbacks must hit fly.dev's real hostname.
@@ -224,50 +222,11 @@ Raw AMEX descriptions are normalized:
 
 ---
 
-## CSV Upload
-
-`POST /transactions/upload` accepts an AMEX CSV. It:
-- Detects reference column flexibly (Reference, Reference #, Ref #, etc.)
-- Parses dates as MM/DD/YYYY, amounts handling commas
-- Skips amounts ≤ 0 (credits/payments)
-- Skips duplicate `amex_reference` values (deduplication)
-- Returns unsynced transactions with split suggestions
-
----
-
-## Historical Import
-
-Used to seed the database from past AMEX + Splitwise data.
-
-### Step 1 — Generate enriched CSV (run locally)
-```bash
-cd backend
-python scripts/match_amex_to_splitwise.py --amex amex.csv --out enriched.csv --group-id <id>
-```
-Config (`SPLITWISE_API_KEY`, `USER_1/2_AMEX_ACCOUNT`, `USER_1/2_SPLITWISE_ID`) read from `backend/.env`.
-
-For each AMEX charge the script:
-- Matches Splitwise expenses by amount (±2¢) and date (±5 days, configurable)
-- Derives `split_type` from the payer's `owed_share` in the matched expense
-- Marks unmatched charges as `personal`; leaves ambiguous matches blank
-
-Output columns added: `split_type`, `percent_you`, `exact_you`, `splitwise_expense_id`
-
-### Step 2 — Import via API
-```bash
-POST /transactions/import-historical
-```
-- **Wipes all `split_history` and `transactions` rows first**
-- Imports every charge as `synced=True`
-- Creates a `split_history` rule for every row with a known `split_type`
-- Blank `split_type` rows are imported as transactions only (no rule)
-- Returns `{ inserted, rules_created, skipped }`
-
----
-
 ## Payer Detection
 
-AMEX CSV includes an "Account #" field (e.g., `-XXXXX`). The backend maps this to `users.amex_account_number` to determine who paid, so Splitwise expenses are created with the correct payer.
+Plaid cardholder labels are matched using the configured name and AMEX card
+suffix. Review prompts for ambiguous assignments. Existing CSV entries use
+the stored AMEX account number to identify who paid.
 
 ---
 
@@ -287,36 +246,4 @@ AMEX CSV includes an "Account #" field (e.g., `-XXXXX`). The backend maps this t
 
 ## Local Dev
 
-```bash
-# Single command (starts backend + frontend, opens browser)
-./dev.sh           # fetch-only mode: only /transactions/fetch-amex exposed locally
-./dev.sh --full    # full mode: all backend routes exposed for code testing
-```
-
-Or manually:
-```bash
-# Backend
-cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-alembic upgrade head
-uvicorn app.main:app --reload
-
-# Frontend
-cd frontend
-npm install
-npm run dev
-```
-
-### AMEX Auto-Fetch (dev only)
-
-The "Fetch AMEX" button on the Review tab (dev mode only):
-1. Calls local backend `GET /transactions/fetch-amex` which reads Chrome's AMEX cookies via `browser_cookie3`
-2. Returns raw CSV text
-3. Frontend uploads CSV to prod backend's `POST /transactions/upload`
-4. If AMEX session expired (401), shows callout to log in at americanexpress.com and retry
-
-### FETCH_ONLY Mode
-
-When `FETCH_ONLY=true` (default in `dev.sh`), a middleware blocks all local backend routes
-except `/transactions/fetch-amex`. Pass `--full` to `dev.sh` to disable this and test all routes locally.
+See [README.md](README.md#local-development) for the local backend, Vite, and Plaid Sandbox setup.

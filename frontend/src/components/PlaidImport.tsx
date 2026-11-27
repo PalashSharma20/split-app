@@ -5,23 +5,43 @@ import { useEffect, useState } from 'react'
 import { isAxiosError } from 'axios'
 import { usePlaidLink } from 'react-plaid-link'
 import { createPlaidLinkToken, discoverPlaidCardholders, exchangePlaidToken, getPlaidStatus, mapPlaidCardholder, syncPlaidTransactions } from '../api/plaid'
+import type { PlaidStatus } from '../types'
 
 const TOKEN_KEY = 'split-plaid-link-token'
 
-export default function PlaidImport() {
+function getCardholders(status: PlaidStatus) {
+  return status.accounts.filter(account => account.account_type === 'credit').flatMap(account => account.cardholders ?? [])
+}
+
+function needsAssignment(error: unknown) {
+  if (!isAxiosError(error) || error.response?.status !== 409) return false
+  const detail = error.response.data?.detail
+  return detail?.code === 'CARDHOLDER_ASSIGNMENT_REQUIRED' ||
+    (typeof detail === 'string' && detail.startsWith('An AMEX cardholder needs an assignment.'))
+}
+
+export default function PlaidImport({ onImport }: { onImport: () => void }) {
   const queryClient = useQueryClient()
   const status = useQuery({ queryKey: ['plaid-status'], queryFn: getPlaidStatus })
   const [linkToken, setLinkToken] = useState<string | null>(() => {
     return window.location.search.includes('oauth_state_id') ? localStorage.getItem(TOKEN_KEY) : null
   })
   const [message, setMessage] = useState<string | null>(null)
+  const [showCardholders, setShowCardholders] = useState(false)
+  const discover = useMutation({
+    mutationFn: discoverPlaidCardholders,
+    onSuccess: result => {
+      queryClient.setQueryData(['plaid-status'], result)
+      setMessage(getCardholders(result).length ? null : 'Plaid hasn’t returned any cardholders yet. Try Sync again shortly.')
+    },
+  })
   const exchange = useMutation({
     mutationFn: exchangePlaidToken,
-    onSuccess: async () => {
+    onSuccess: result => {
       localStorage.removeItem(TOKEN_KEY)
       setLinkToken(null)
-      setMessage('AMEX connected. Find and assign cardholders before syncing.')
-      await queryClient.invalidateQueries({ queryKey: ['plaid-status'] })
+      queryClient.setQueryData(['plaid-status'], result)
+      discover.mutate()
     },
   })
   const link = usePlaidLink({
@@ -36,21 +56,27 @@ export default function PlaidImport() {
     onSuccess: token => { localStorage.setItem(TOKEN_KEY, token); setLinkToken(token) },
   })
   const sync = useMutation({
-    mutationFn: syncPlaidTransactions,
+    mutationFn: async (hasCardholders: boolean) => {
+      if (hasCardholders) {
+        try {
+          return await syncPlaidTransactions()
+        } catch (error) {
+          if (!needsAssignment(error)) throw error
+        }
+      }
+      const updated = await discover.mutateAsync()
+      const holders = getCardholders(updated)
+      if (!holders.length || holders.some(holder => !holder.payer)) return null
+      return syncPlaidTransactions()
+    },
     onSuccess: async result => {
-      setMessage(`${result.inserted} new transaction${result.inserted === 1 ? '' : 's'} imported.`)
+      if (!result) return
+      if (result.inserted > 0) onImport()
+      setMessage(result.inserted === 0 ? 'No new transactions.' : `${result.inserted} new transaction${result.inserted === 1 ? '' : 's'} imported.`)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['pending'] }),
         queryClient.invalidateQueries({ queryKey: ['last-date'] }),
       ])
-    },
-  })
-  const discover = useMutation({
-    mutationFn: discoverPlaidCardholders,
-    onSuccess: result => {
-      queryClient.setQueryData(['plaid-status'], result)
-      const hasCardholders = result.accounts.some(account => account.cardholders.length > 0)
-      setMessage(hasCardholders ? null : 'Plaid hasn’t returned any cardholders yet. Try again shortly or use the AMEX CSV.')
     },
   })
   const mapCardholder = useMutation({
@@ -58,12 +84,13 @@ export default function PlaidImport() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['plaid-status'] }),
   })
 
-  if (status.isLoading || !status.data?.configured) return null
+  if (status.isLoading) return <Text size="sm" c="dimmed" mt="md">Checking Plaid connection…</Text>
+  if (status.isError) return <Alert color="red" mt="md">Couldn’t check the Plaid connection. <Button variant="subtle" size="compact-sm" onClick={() => status.refetch()}>Retry</Button></Alert>
+  if (!status.data?.configured) return <Alert color="orange" mt="md">Plaid isn’t configured on the backend.</Alert>
   const data = status.data
-  const creditAccounts = data.accounts.filter(account => account.account_type === 'credit')
-  const readyToSync = creditAccounts.length > 0 && creditAccounts.every(
-    account => account.cardholders?.length > 0 && account.cardholders.every(cardholder => cardholder.payer),
-  )
+  const holders = getCardholders(data)
+  const needsMapping = holders.some(holder => !holder.payer)
+  const creditAccounts = data.accounts.filter(account => account.account_type === 'credit' && account.cardholders?.length)
   const busy = discover.isPending || mapCardholder.isPending || sync.isPending
   const error = sync.error || mapCardholder.error || discover.error || exchange.error || connect.error
   const detail = isAxiosError(error) ? error.response?.data?.detail : undefined
@@ -77,14 +104,18 @@ export default function PlaidImport() {
         <Group gap="xs">
           {!data.connected && <Button variant="default" leftSection={<IconLink size={16} />} loading={connect.isPending || exchange.isPending} onClick={() => connect.mutate()}>Connect AMEX</Button>}
           {data.connected && <>
-            <Button variant="default" disabled={busy} loading={discover.isPending} onClick={() => { sync.reset(); discover.mutate() }}>Find cardholders</Button>
-            <Button leftSection={<IconRefresh size={16} />} disabled={!readyToSync || busy} loading={sync.isPending} onClick={() => sync.mutate()}>Sync</Button>
+            {holders.length > 0 && !needsMapping && <Button variant="subtle" onClick={() => setShowCardholders(show => !show)}>{showCardholders ? 'Hide cardholders' : 'Cardholders'}</Button>}
+            <Button leftSection={<IconRefresh size={16} />} disabled={busy} loading={sync.isPending || discover.isPending} onClick={() => {
+              discover.reset()
+              sync.mutate(holders.length > 0 && !needsMapping)
+            }}>Sync</Button>
           </>}
         </Group>
       </Group>
-      {creditAccounts.length > 0 && (
+      {(showCardholders || needsMapping) && (
         <Stack gap="xs" mt="md">
           <Text size="sm" fw={600}>Assign AMEX cardholders</Text>
+          {needsMapping && <Text size="xs" c="dimmed">Choose a person for each unassigned cardholder before importing.</Text>}
           {creditAccounts.map(account => (
             <Stack key={account.account_id} gap="xs">
               <Text size="sm">{account.official_name || account.name}{account.mask ? ` ····${account.mask}` : ''}</Text>
@@ -113,7 +144,7 @@ export default function PlaidImport() {
           ))}
         </Stack>
       )}
-      {error ? <Alert color="red" mt="md">{typeof detail === 'string' ? detail : error.message}</Alert> :
+      {error ? <Alert color="red" mt="md">{typeof detail === 'string' ? detail : typeof detail?.message === 'string' ? detail.message : error.message}</Alert> :
         message && <Alert color="blue" mt="md">{message}</Alert>}
     </Paper>
   )

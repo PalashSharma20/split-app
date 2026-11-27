@@ -1,15 +1,15 @@
 import unittest
-from datetime import date, timedelta
+from datetime import date
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
 from app.models import RecurringExpense, SplitType, Transaction, User
-from app.routes.transaction_routes import _parse_and_insert_csv, last_transaction_date
+from app.routes.transaction_routes import last_transaction_date
 
 
-class AmexImportCursorTest(unittest.TestCase):
+class LastAmexDateTest(unittest.TestCase):
     def setUp(self) -> None:
         engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(engine)
@@ -37,7 +37,7 @@ class AmexImportCursorTest(unittest.TestCase):
         self.db.commit()
         return tx
 
-    def test_custom_and_recurring_dates_do_not_advance_amex_cursor(self) -> None:
+    def test_custom_and_recurring_expenses_do_not_set_latest_amex_date(self) -> None:
         amex_date = date(2026, 8, 20)
         self.add_transaction("amex", amex_date, account_number="-1", is_custom=False)
         self.add_transaction("custom", date(2026, 9, 10), is_custom=True)
@@ -61,41 +61,13 @@ class AmexImportCursorTest(unittest.TestCase):
         result = last_transaction_date(self.db, self.user)
 
         self.assertEqual(result["date"], amex_date.isoformat())
-        self.assertEqual(
-            result["fetch_start_date"],
-            (amex_date - timedelta(days=90)).isoformat(),
-        )
 
-    def test_no_amex_history_still_fetches_ninety_days(self) -> None:
+    def test_no_amex_history_returns_no_date(self) -> None:
         self.add_transaction("custom", date(2026, 9, 10), is_custom=True)
 
         result = last_transaction_date(self.db, self.user)
 
         self.assertIsNone(result["date"])
-        self.assertEqual(
-            result["fetch_start_date"],
-            (date.today() - timedelta(days=90)).isoformat(),
-        )
-
-    def test_reimport_recovers_older_posted_transaction_without_duplicates(self) -> None:
-        self.add_transaction(
-            "recent-ref", date(2026, 9, 1), account_number="-1", is_custom=False
-        )
-        csv_text = (
-            "Date,Description,Amount,Reference,Card Member,Account #\n"
-            "08/22/2026,Late posted charge,12.34,late-ref,User,-1\n"
-            "09/01/2026,Recent charge,10.00,recent-ref,User,-1\n"
-        )
-
-        inserted, skipped, _ = _parse_and_insert_csv(csv_text, self.user, self.db)
-        self.assertEqual((inserted, skipped), (1, 1))
-        self.assertEqual(
-            self.db.query(Transaction).filter_by(amex_reference="late-ref").count(),
-            1,
-        )
-
-        inserted, skipped, _ = _parse_and_insert_csv(csv_text, self.user, self.db)
-        self.assertEqual((inserted, skipped), (0, 2))
 
 
 if __name__ == "__main__":

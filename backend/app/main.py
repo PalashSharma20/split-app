@@ -1,7 +1,5 @@
-import os
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import settings
@@ -37,14 +35,3 @@ app.add_middleware(
 app.include_router(auth_routes.router, prefix="/auth", tags=["auth"])
 app.include_router(transaction_routes.router, prefix="/transactions", tags=["transactions"])
 app.include_router(plaid_routes.router, prefix="/plaid", tags=["plaid"])
-
-# In fetch-only mode, block every route except the AMEX proxy and dev-login.
-# Run dev.sh with --full to disable this and expose all routes for local testing.
-_FETCH_ONLY_ALLOWED = {"/transactions/fetch-amex"}
-
-if os.getenv("FETCH_ONLY"):
-    @app.middleware("http")
-    async def fetch_only_guard(request: Request, call_next):
-        if request.method != "OPTIONS" and request.url.path not in _FETCH_ONLY_ALLOWED:
-            return JSONResponse({"detail": "Not available in fetch-only mode"}, status_code=404)
-        return await call_next(request)

@@ -61,6 +61,30 @@ class PlaidCardholderTest(unittest.TestCase):
         self.assertEqual([row.payer_id for row in rows], [self.user.id, self.other.id])
         self.assertEqual(self.item.cursor, "next")
 
+    def test_discovers_unique_name_and_card_suffix_matches(self):
+        self.user.display_name = "First Person"
+        self.user.amex_account_number = "-12345"
+        self.other.display_name = "Second Person"
+        self.other.amex_account_number = "-67890"
+        self.db.commit()
+        page = self.page("FIRST PERSON •12345", "Second Person 7890", "First Person 67890", "Second Person")
+        with patch("app.routes.plaid_routes._transaction_pages", return_value=[page]):
+            result = discover_cardholders(self.db, self.user)
+        holders = {row["label"]: row for row in result["accounts"][0]["cardholders"]}
+        self.assertEqual(holders["FIRST PERSON •12345"]["payer"], "you")
+        self.assertEqual(holders["Second Person 7890"]["payer"], "other")
+        self.assertIsNone(holders["First Person 67890"]["payer"])
+        self.assertIsNone(holders["Second Person"]["payer"])
+
+        map_cardholder_payer(
+            holders["FIRST PERSON •12345"]["id"], PayerRequest(payer="other"),
+            db=self.db, current_user=self.user,
+        )
+        with patch("app.routes.plaid_routes._transaction_pages", return_value=[page]):
+            result = discover_cardholders(self.db, self.user)
+        holders = {row["label"]: row for row in result["accounts"][0]["cardholders"]}
+        self.assertEqual(holders["FIRST PERSON •12345"]["payer"], "other")
+
     def test_first_sync_skips_csv_dates_before_checking_cardholder(self):
         self.discover_and_assign()
         self.db.add(Transaction(

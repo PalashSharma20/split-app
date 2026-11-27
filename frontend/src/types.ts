@@ -29,12 +29,6 @@ export interface Transaction {
   suggestion: SplitSuggestion
 }
 
-export interface UploadResult {
-  inserted: number
-  skipped: number
-  transactions: Transaction[]
-}
-
 export interface ConfirmRequest {
   split_type: SplitType
   percent_you?: number | null

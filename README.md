@@ -4,7 +4,7 @@ A personal web app for two users to review AMEX transactions, add shared expense
 
 ## How it works
 
-1. Connect AMEX through Plaid, or export a CSV and upload it
+1. Connect AMEX through Plaid, assign each cardholder, and sync transactions from Review
 2. Review each transaction — the app suggests a split based on past history
 3. Save splits to the app's local shared-expense ledger
 4. Add cash or other non-AMEX expenses directly, then settle the displayed net amount
@@ -39,7 +39,15 @@ npm install
 npm run dev
 ```
 
-Runs at `http://localhost:5173`. API calls are proxied to the backend automatically via Vite config.
+Runs at `http://localhost:5173`. Vite proxies to the deployed API by default.
+To test against the local backend with Plaid Sandbox, run:
+
+```bash
+VITE_API_DIRECT_URL=http://localhost:8000 npm run dev
+```
+
+For this setup, register `http://localhost:8000/auth/callback` with Google OAuth
+and `http://localhost:5173/review` as the Plaid Sandbox redirect URI.
 
 ## Environment variables
 

@@ -59,12 +59,6 @@ class ConfirmResponse(BaseModel):
     other_owed: float
 
 
-class UploadResult(BaseModel):
-    inserted: int
-    skipped: int
-    transactions: list[TransactionOut]
-
-
 class SyncedTransactionOut(BaseModel):
     id: int
     date: DateType
@@ -88,12 +82,6 @@ class SyncedPage(BaseModel):
     items: list[SyncedTransactionOut]
     total: int
     has_more: bool
-
-
-class ImportResult(BaseModel):
-    inserted: int
-    rules_created: int
-    skipped: int
 
 
 class BalanceResult(BaseModel):

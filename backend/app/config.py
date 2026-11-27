@@ -37,9 +37,6 @@ class Settings:
     HISTORY_WINDOW: int = int(os.getenv("HISTORY_WINDOW", "10"))
     DECAY_LAMBDA: float = float(os.getenv("DECAY_LAMBDA", "0.3"))
 
-    # Dev-only: AMEX auto-fetch
-    AMEX_ACCOUNT_KEY: str | None = os.getenv("AMEX_ACCOUNT_KEY")
-
     # Plaid (server-side only)
     PLAID_CLIENT_ID: str | None = os.getenv("PLAID_CLIENT_ID")
     PLAID_SECRET: str | None = os.getenv("PLAID_SECRET")

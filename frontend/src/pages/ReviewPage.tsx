@@ -1,11 +1,11 @@
-import { Alert, Badge, Button, Card, FileButton, Group, Loader, Modal, Paper, SimpleGrid, Stack, Text, Title } from '@mantine/core'
-import { IconCheck, IconDownload, IconFileUpload, IconLogin, IconTrash } from '@tabler/icons-react'
+import { Alert, Badge, Button, Card, Group, Loader, Modal, Paper, SimpleGrid, Stack, Text, Title } from '@mantine/core'
+import { IconCheck, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useReducer, useState } from 'react'
-import { batchConfirmTransactions, clearPending, fetchFromAmex, getLastTransactionDate, listUnsynced, uploadCsv } from '../api/transactions'
+import { batchConfirmTransactions, clearPending, getLastTransactionDate, listUnsynced } from '../api/transactions'
 import SplitControls from '../components/SplitControls'
 import PlaidImport from '../components/PlaidImport'
-import type { BatchConfirmItem, RowState, SplitType, Transaction, UploadResult } from '../types'
+import type { BatchConfirmItem, RowState, SplitType, Transaction } from '../types'
 import { calculateSplit, fmt } from '../utils/calculations'
 
 type Action =
@@ -46,36 +46,9 @@ export default function ReviewPage() {
   const [rows, dispatch] = useReducer(reducer, [])
   const [clearOpen, setClearOpen] = useState(false)
   const [saved, setSaved] = useState(false)
-  const [uploadResult, setUploadResult] = useState<UploadResult | null>(null)
-  const [amexAuthRequired, setAmexAuthRequired] = useState(false)
-  const [amexLoginOpened, setAmexLoginOpened] = useState(false)
 
   useEffect(() => { if (pending.data) dispatch({ type: 'set', rows: pending.data.map(toRow) }) }, [pending.data])
 
-  async function refreshAfterImport(result: UploadResult) {
-    setUploadResult(result)
-    setSaved(false)
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['pending'] }),
-      queryClient.invalidateQueries({ queryKey: ['last-date'] }),
-    ])
-  }
-
-  const upload = useMutation({
-    mutationFn: uploadCsv,
-    onSuccess: refreshAfterImport,
-  })
-  const fetchAmex = useMutation({
-    mutationFn: async () => {
-      const cursor = lastDate.data ?? await queryClient.fetchQuery({ queryKey: ['last-date'], queryFn: getLastTransactionDate })
-      return fetchFromAmex(cursor.fetch_start_date)
-    },
-    onSuccess: result => { setAmexAuthRequired(false); return refreshAfterImport(result) },
-    onError: (error: unknown) => {
-      const status = (error as { response?: { status?: number } })?.response?.status
-      if (status === 401) setAmexAuthRequired(true)
-    },
-  })
   const save = useMutation({
     mutationFn: () => {
       const items: BatchConfirmItem[] = rows.map(row => ({
@@ -97,11 +70,6 @@ export default function ReviewPage() {
     onSuccess: async () => { setClearOpen(false); await queryClient.invalidateQueries({ queryKey: ['pending'] }) },
   })
 
-  function openAmexLogin() {
-    window.open('https://www.americanexpress.com/en-us/account/login?inav=en_us_menu_login', '_blank')
-    setAmexLoginOpened(true)
-  }
-
   if (pending.isLoading) return <Group justify="center" py="xl"><Loader /></Group>
 
   return (
@@ -112,25 +80,15 @@ export default function ReviewPage() {
       </Group>
 
       <Card withBorder radius="lg" p="lg">
-        <Group justify="space-between" align="center">
-          <div><Text fw={700}>Import AMEX transactions</Text><Text size="xs" c="dimmed">{lastDate.data?.date ? `Latest AMEX transaction: ${lastDate.data.date}${import.meta.env.DEV ? ' · sync rechecks prior 90 days' : ''}` : 'Duplicate transactions are skipped automatically'}</Text></div>
-          <Group>
-            {import.meta.env.DEV && <Button variant="light" color="teal" leftSection={<IconDownload size={18} />} loading={fetchAmex.isPending} onClick={() => fetchAmex.mutate()}>Fetch AMEX</Button>}
-            <FileButton onChange={file => file && upload.mutate(file)} accept="text/csv,.csv">
-              {props => <Button {...props} leftSection={<IconFileUpload size={18} />} loading={upload.isPending}>Choose CSV</Button>}
-            </FileButton>
-          </Group>
-        </Group>
-        {uploadResult && <Alert mt="md" color={uploadResult.inserted > 0 ? 'green' : 'blue'}>{uploadResult.inserted > 0 ? `${uploadResult.inserted} new transactions imported.` : `No new transactions; ${uploadResult.skipped} duplicates skipped.`}</Alert>}
-        {Boolean(upload.error || fetchAmex.error) && !amexAuthRequired && <Alert mt="md" color="red">Import failed. Please try again.</Alert>}
-        {amexAuthRequired && <Alert mt="md" color="orange"><Group justify="space-between"><Text size="sm">{amexLoginOpened ? 'Done logging in? Try the import again.' : 'Your AMEX session expired.'}</Text><Button size="xs" color="orange" leftSection={<IconLogin size={16} />} onClick={amexLoginOpened ? () => fetchAmex.mutate() : openAmexLogin}>{amexLoginOpened ? 'Try again' : 'Log in'}</Button></Group></Alert>}
-        <PlaidImport />
+        <Text fw={700}>Import AMEX transactions</Text>
+        {lastDate.data?.date && <Text size="xs" c="dimmed">Latest AMEX transaction: {lastDate.data.date}</Text>}
+        <PlaidImport onImport={() => setSaved(false)} />
       </Card>
 
       {saved && rows.length === 0 && <Alert color="green" icon={<IconCheck size={20} />} title="Expenses saved">Your balance and activity are up to date.</Alert>}
 
       {rows.length === 0 ? (
-        <Paper withBorder radius="lg" p="xl" ta="center"><IconCheck size={36} color="var(--mantine-color-teal-6)" /><Text fw={700} mt="sm">Nothing to review</Text><Text size="sm" c="dimmed">Import a CSV when new transactions are ready.</Text></Paper>
+        <Paper withBorder radius="lg" p="xl" ta="center"><IconCheck size={36} color="var(--mantine-color-teal-6)" /><Text fw={700} mt="sm">Nothing to review</Text></Paper>
       ) : (
         <Stack gap="sm">
           {rows.map(row => <ExpenseReviewCard key={row.tx.id} row={row} dispatch={dispatch} />)}
