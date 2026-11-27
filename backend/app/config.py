@@ -40,5 +40,12 @@ class Settings:
     # Dev-only: AMEX auto-fetch
     AMEX_ACCOUNT_KEY: str | None = os.getenv("AMEX_ACCOUNT_KEY")
 
+    # Plaid (server-side only)
+    PLAID_CLIENT_ID: str | None = os.getenv("PLAID_CLIENT_ID")
+    PLAID_SECRET: str | None = os.getenv("PLAID_SECRET")
+    PLAID_ENV: str = os.getenv("PLAID_ENV", "sandbox")
+    PLAID_REDIRECT_URI: str | None = os.getenv("PLAID_REDIRECT_URI")
+    PLAID_WEBHOOK_URL: str | None = os.getenv("PLAID_WEBHOOK_URL")
+
 
 settings = Settings()

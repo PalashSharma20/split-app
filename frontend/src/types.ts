@@ -128,6 +128,34 @@ export interface RecurringExpense {
   exact_you: number | null
 }
 
+export interface PlaidAccount {
+  id: number
+  account_id: string
+  name: string
+  official_name: string | null
+  mask: string | null
+  account_type: string | null
+  subtype: string | null
+  payer: "you" | "other" | null
+}
+
+export interface PlaidStatus {
+  configured: boolean
+  environment: string
+  connected: boolean
+  institutions: string[]
+  your_name: string
+  other_name: string
+  accounts: PlaidAccount[]
+}
+
+export interface PlaidSyncResult {
+  inserted: number
+  updated: number
+  removed: number
+  skipped: number
+}
+
 
 export interface RowState {
   tx: Transaction

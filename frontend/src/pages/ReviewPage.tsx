@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useReducer, useState } from 'react'
 import { batchConfirmTransactions, clearPending, fetchFromAmex, getLastTransactionDate, listUnsynced, uploadCsv } from '../api/transactions'
 import SplitControls from '../components/SplitControls'
+import PlaidImport from '../components/PlaidImport'
 import type { BatchConfirmItem, RowState, SplitType, Transaction, UploadResult } from '../types'
 import { calculateSplit, fmt } from '../utils/calculations'
 
@@ -123,6 +124,7 @@ export default function ReviewPage() {
         {uploadResult && <Alert mt="md" color={uploadResult.inserted > 0 ? 'green' : 'blue'}>{uploadResult.inserted > 0 ? `${uploadResult.inserted} new transactions imported.` : `No new transactions; ${uploadResult.skipped} duplicates skipped.`}</Alert>}
         {Boolean(upload.error || fetchAmex.error) && !amexAuthRequired && <Alert mt="md" color="red">Import failed. Please try again.</Alert>}
         {amexAuthRequired && <Alert mt="md" color="orange"><Group justify="space-between"><Text size="sm">{amexLoginOpened ? 'Done logging in? Try the import again.' : 'Your AMEX session expired.'}</Text><Button size="xs" color="orange" leftSection={<IconLogin size={16} />} onClick={amexLoginOpened ? () => fetchAmex.mutate() : openAmexLogin}>{amexLoginOpened ? 'Try again' : 'Log in'}</Button></Group></Alert>}
+        <PlaidImport />
       </Card>
 
       {saved && rows.length === 0 && <Alert color="green" icon={<IconCheck size={20} />} title="Expenses saved">Your balance and activity are up to date.</Alert>}

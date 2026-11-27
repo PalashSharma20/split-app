@@ -49,6 +49,8 @@ class Transaction(Base):
     payer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     is_custom = Column(Boolean, default=False, nullable=False)
     recurring_expense_id = Column(Integer, ForeignKey("recurring_expenses.id"), nullable=True)
+    plaid_transaction_id = Column(String, unique=True, index=True, nullable=True)
+    plaid_account_id = Column(String, index=True, nullable=True)
     uploaded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     synced = Column(Boolean, default=False, nullable=False)
     splitwise_expense_id = Column(String, nullable=True)
@@ -117,4 +119,32 @@ class Settlement(Base):
     amount = Column(Numeric(10, 2), nullable=False)
     settled_on = Column(Date, nullable=False)
     note = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PlaidItem(Base):
+    __tablename__ = "plaid_items"
+
+    id = Column(Integer, primary_key=True)
+    connected_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    item_id = Column(String, unique=True, index=True, nullable=False)
+    access_token_encrypted = Column(String, nullable=False)
+    cursor = Column(String, nullable=True)
+    institution_name = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PlaidAccount(Base):
+    __tablename__ = "plaid_accounts"
+
+    id = Column(Integer, primary_key=True)
+    plaid_item_id = Column(Integer, ForeignKey("plaid_items.id"), nullable=False)
+    account_id = Column(String, unique=True, index=True, nullable=False)
+    name = Column(String, nullable=False)
+    official_name = Column(String, nullable=True)
+    mask = Column(String, nullable=True)
+    account_type = Column(String, nullable=True)
+    subtype = Column(String, nullable=True)
+    payer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)

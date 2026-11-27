@@ -4,7 +4,7 @@ A personal web app for two users to review AMEX transactions, add shared expense
 
 ## How it works
 
-1. Export a CSV from AMEX and upload it
+1. Connect AMEX through Plaid, or export a CSV and upload it
 2. Review each transaction — the app suggests a split based on past history
 3. Save splits to the app's local shared-expense ledger
 4. Add cash or other non-AMEX expenses directly, then settle the displayed net amount
@@ -51,6 +51,13 @@ Copy `backend/.env.example` and fill in:
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth app credentials |
 | `USER_1_EMAIL` / `USER_2_EMAIL` | Email addresses of the two users |
 | `USER_1_AMEX_ACCOUNT` / `USER_2_AMEX_ACCOUNT` | Last 5 digits of each AMEX account (e.g. `-12345`) |
+| `PLAID_CLIENT_ID` / `PLAID_SECRET` | Server-side Plaid credentials |
+| `PLAID_ENV` | `sandbox` locally; `production` for real AMEX accounts |
+| `PLAID_REDIRECT_URI` | Exact registered frontend OAuth return URL, e.g. `https://example.netlify.app/review` |
+| `PLAID_WEBHOOK_URL` | Backend webhook URL, e.g. `https://split-app-api.fly.dev/plaid/webhook` |
+
+Plaid access tokens are encrypted before storage using a key derived from `SECRET_KEY`.
+Do not rotate `SECRET_KEY` without reconnecting stored Plaid Items.
 
 ## Deployment
 

@@ -23,6 +23,12 @@
   status = 200
   force  = true
 
+[[redirects]]
+  from   = "/plaid/*"
+  to     = "https://split-app-api.fly.dev/plaid/:splat"
+  status = 200
+  force  = true
+
 # SPA catch-all
 [[redirects]]
   from   = "/*"
