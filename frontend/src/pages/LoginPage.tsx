@@ -1,12 +1,14 @@
-import { Button, Card, Center, Image, Stack, Text, Title } from '@mantine/core'
+import { Alert, Button, Card, Center, Image, Stack, Text, Title } from '@mantine/core'
 import { IconBrandGoogle } from '@tabler/icons-react'
 import { useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 
 export default function LoginPage() {
   const { user, loading } = useAuth()
   const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const unauthorized = params.get('error') === 'unauthorized'
 
   useEffect(() => {
     if (!loading && user) navigate('/overview', { replace: true })
@@ -25,13 +27,18 @@ export default function LoginPage() {
           <Image src="/icons/icon-128x128.png" alt="" w={64} h={64} />
           <Title order={1}>Split</Title>
           <Text c="dimmed" mb="lg">Track shared expenses and settle up.</Text>
+          {unauthorized && (
+            <Alert color="orange" role="alert">
+              This Google account doesn’t have access to Split. Choose an authorized account to continue.
+            </Alert>
+          )}
           <Button
             size="md"
             fullWidth
             leftSection={<IconBrandGoogle size={20} />}
             onClick={signIn}
           >
-            Sign in with Google
+            {unauthorized ? 'Choose another Google account' : 'Sign in with Google'}
           </Button>
         </Stack>
       </Card>

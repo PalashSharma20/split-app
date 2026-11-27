@@ -32,9 +32,10 @@ async def login(request: Request, next: str = Query(default=None)):
     redirect_uri = str(request.url_for("auth_callback"))
     # Allow localhost override so local dev redirects back to localhost after OAuth
     parsed = urlparse(next) if next else None
-    if parsed and parsed.scheme in ("http", "https") and parsed.hostname == "localhost":
-        request.session["next_url"] = next
-    return await oauth.google.authorize_redirect(request, redirect_uri)
+    request.session.pop("next_url", None)
+    if parsed and parsed.scheme in ("http", "https") and parsed.hostname == "localhost" and parsed.username is None:
+        request.session["next_url"] = f"{parsed.scheme}://{parsed.netloc}"
+    return await oauth.google.authorize_redirect(request, redirect_uri, prompt="select_account")
 
 
 @router.get("/callback")
@@ -43,9 +44,10 @@ async def auth_callback(request: Request, db: Session = Depends(get_db)):
     user_info = token["userinfo"]
 
     email = user_info["email"]
+    next_url = (request.session.pop("next_url", None) or settings.FRONTEND_URL).rstrip("/")
 
     if email not in settings.ALLOWED_EMAILS:
-        raise HTTPException(status_code=403, detail="Unauthorized email")
+        return RedirectResponse(url=f"{next_url}/login?error=unauthorized", status_code=303)
 
     user = db.query(User).filter_by(email=email).first()
     if not user:
@@ -58,7 +60,6 @@ async def auth_callback(request: Request, db: Session = Depends(get_db)):
     # The frontend exchanges this token via the Netlify proxy so the auth_session cookie
     # ends up on the frontend's domain (fixes iOS Safari ITP cross-site cookie blocking).
     finalize_token = _finalize_serializer.dumps(email)
-    next_url = request.session.pop("next_url", None) or settings.FRONTEND_URL
     return RedirectResponse(url=f"{next_url}/finalize?token={finalize_token}")
 
 
