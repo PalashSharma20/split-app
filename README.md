@@ -4,7 +4,7 @@ A personal web app for two users to review AMEX transactions, add shared expense
 
 ## How it works
 
-1. Add banks or import Apple Card statements on the **Connections** tab. Use **Sync cards** on Overview to fetch from all configured Plaid connections. AMEX uses its shared cardholder mapping.
+1. Add banks or import Apple Card statements under **More → Manage connections**. Use **Sync cards** on Overview to fetch from all configured Plaid connections. AMEX uses its shared cardholder mapping.
 2. Review each transaction — the app suggests a split based on past history
 3. Save splits to the app's local shared-expense ledger
 4. Add cash or other non-AMEX expenses directly, then settle the displayed net amount

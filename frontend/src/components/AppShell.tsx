@@ -13,7 +13,6 @@ import {
   IconChartPie,
   IconHistory,
   IconListCheck,
-  IconLink,
   IconLogout,
   IconSettings,
 } from '@tabler/icons-react'
@@ -28,7 +27,6 @@ const tabs = [
   { path: '/overview', label: 'Overview', icon: IconChartPie },
   { path: '/review', label: 'Review', icon: IconListCheck },
   { path: '/activity', label: 'Activity', icon: IconHistory },
-  { path: '/connections', label: 'Connections', icon: IconLink },
   { path: '/more', label: 'More', icon: IconSettings },
 ]
 
@@ -36,8 +34,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const activePath = location.pathname === '/review' && new URLSearchParams(location.search).has('oauth_state_id')
-    ? '/connections' : location.pathname
+  const isPlaidCallback = location.pathname === '/review' && new URLSearchParams(location.search).has('oauth_state_id')
+  const activePath = location.pathname === '/connections' || isPlaidCallback ? '/more' : location.pathname
   const mobile = useMediaQuery('(max-width: 47.99em)')
   const { data: pending = [] } = useQuery({
     queryKey: ['pending'],

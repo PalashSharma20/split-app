@@ -1,7 +1,8 @@
 import { ActionIcon, Badge, Button, Card, Group, Loader, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput, Title } from '@mantine/core'
-import { IconEdit, IconLogout, IconRepeat, IconTrash } from '@tabler/icons-react'
+import { IconChevronRight, IconEdit, IconLink, IconLogout, IconRepeat, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { deleteRecurringExpense, getRecurringExpenses, updateRecurringExpense } from '../api/transactions'
 import SplitControls from '../components/SplitControls'
 import { useAuth } from '../context/AuthContext'
@@ -58,7 +59,17 @@ export default function MorePage() {
 
   return (
     <Stack gap="lg">
-      <div><Title order={2}>More</Title><Text c="dimmed" size="sm">Recurring expenses and account settings</Text></div>
+      <Title order={2}>More</Title>
+
+      <Card component={Link} to="/connections" withBorder radius="lg" p="lg">
+        <Group justify="space-between" wrap="nowrap">
+          <Group wrap="nowrap">
+            <IconLink size={22} aria-hidden />
+            <div><Text fw={700}>Manage connections</Text><Text size="xs" c="dimmed">Linked banks and Apple Card imports</Text></div>
+          </Group>
+          <IconChevronRight size={18} aria-hidden />
+        </Group>
+      </Card>
 
       <Card withBorder radius="lg" p="lg">
         <Group mb="md"><IconRepeat size={22} /><div><Text fw={700}>Recurring expenses</Text><Text size="xs" c="dimmed">Automatically create weekly or monthly entries</Text></div></Group>
