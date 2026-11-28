@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useReducer, useState } from 'react'
 import { batchConfirmTransactions, clearPending, listUnsynced } from '../api/transactions'
 import SplitControls from '../components/SplitControls'
-import AppleCardImport from '../components/AppleCardImport'
 import type { BatchConfirmItem, RowState, SplitType, Transaction } from '../types'
 import { calculateSplit, fmt } from '../utils/calculations'
 import { sourceLabels } from '../utils/transactionSources'
@@ -75,11 +74,9 @@ export default function ReviewPage() {
   return (
     <Stack gap="lg" pb={{ base: 84, sm: 0 }}>
       <Group justify="space-between" align="flex-start">
-        <div><Title order={2}>Review</Title><Text c="dimmed" size="sm">Import, classify, and save expenses together</Text></div>
+        <div><Title order={2}>Review</Title><Text c="dimmed" size="sm">Check and save imported expenses</Text></div>
         {rows.length > 0 && <Badge size="lg" color="orange" variant="light">{rows.length} pending</Badge>}
       </Group>
-
-      <AppleCardImport onImport={() => setSaved(false)} />
 
       {saved && rows.length === 0 && <Alert color="green" icon={<IconCheck size={20} />} title="Expenses saved">Your balance and activity are up to date.</Alert>}
 

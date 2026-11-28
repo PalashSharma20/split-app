@@ -1,16 +1,18 @@
 import { Alert, Badge, Button, Card, Group, Loader, Paper, SimpleGrid, Stack, Text, ThemeIcon, Title } from '@mantine/core'
-import { IconArrowRight, IconCheck, IconCreditCard, IconPlus, IconReceipt } from '@tabler/icons-react'
+import { IconArrowRight, IconCheck, IconCreditCard, IconPlus, IconReceipt, IconRefresh } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { getBalance, getLastTransactionDate, getSyncedTransactions, listUnsynced, markSettled } from '../api/transactions'
 import ExpenseModal from '../components/ExpenseModal'
+import { usePlaidSync } from '../hooks/usePlaidSync'
 import { fmt } from '../utils/calculations'
 
 export default function DashboardPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [expenseOpen, setExpenseOpen] = useState(false)
+  const { loading: cardsLoading, loadFailed, hasReadyConnection, syncing, syncAll } = usePlaidSync()
   const { data: balance, isLoading: balanceLoading } = useQuery({ queryKey: ['balance'], queryFn: getBalance })
   const { data: pending = [] } = useQuery({ queryKey: ['pending'], queryFn: listUnsynced })
   const { data: lastDate } = useQuery({ queryKey: ['last-date'], queryFn: getLastTransactionDate })
@@ -27,8 +29,27 @@ export default function DashboardPage() {
           <Title order={2}>Overview</Title>
           <Text c="dimmed" size="sm">Your shared money at a glance</Text>
         </div>
-        <Button leftSection={<IconPlus size={18} />} onClick={() => setExpenseOpen(true)}>Add expense</Button>
+        <Group gap="xs">
+          {hasReadyConnection ? (
+            <Button variant="light" leftSection={<IconRefresh size={18} />} loading={syncAll.isPending}
+              disabled={syncing || cardsLoading || loadFailed} onClick={() => syncAll.mutate()}>Sync cards</Button>
+          ) : !cardsLoading && (
+            <Button variant="light" onClick={() => navigate('/connections')}>Connections</Button>
+          )}
+          <Button leftSection={<IconPlus size={18} />} onClick={() => setExpenseOpen(true)}>Add expense</Button>
+        </Group>
       </Group>
+
+      {syncAll.data && (
+        <Alert color={syncAll.data.issues.length ? 'orange' : 'blue'}>
+          <Text size="sm">{syncAll.data.inserted
+            ? `${syncAll.data.inserted} new transaction${syncAll.data.inserted === 1 ? '' : 's'} ready for review.`
+            : syncAll.data.issues.length ? 'No new transactions imported.' : 'Cards are up to date.'}</Text>
+          {syncAll.data.issues.map((issue, index) => <Text key={index} size="sm">{issue}</Text>)}
+          {syncAll.data.issues.length > 0 && <Button variant="subtle" color="orange" size="compact-sm"
+            onClick={() => navigate('/connections')}>Open Connections</Button>}
+        </Alert>
+      )}
 
       {pending.length > 0 && (
         <Alert color="orange" icon={<IconReceipt size={20} />} title={`${pending.length} expense${pending.length === 1 ? '' : 's'} waiting`}>

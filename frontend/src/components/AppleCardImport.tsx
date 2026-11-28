@@ -12,7 +12,7 @@ function overlapStart(isoDate: string) {
   return date.toISOString().slice(0, 10)
 }
 
-export default function AppleCardImport({ onImport }: { onImport: () => void }) {
+export default function AppleCardImport() {
   const queryClient = useQueryClient()
   const owners = useQuery({ queryKey: ['apple-card-owners'], queryFn: getAppleCardOwners })
   const resetFile = useRef<() => void>(null)
@@ -25,7 +25,6 @@ export default function AppleCardImport({ onImport }: { onImport: () => void }) 
     mutationFn: importAppleCard,
     onSuccess: async result => {
       setPreview(null)
-      if (result.inserted) onImport()
       setMessage(`${result.inserted} queued for review · ${result.duplicates} already imported`)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['pending'] }),

@@ -1,13 +1,13 @@
 import { Alert, Button, Card, Checkbox, Group, Paper, Stack, Text, TextInput } from '@mantine/core'
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { usePlaidLink } from 'react-plaid-link'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
-  configureCardConnection, createCardLinkToken, exchangeCardLinkToken, getPlaidStatus, listCardConnections,
-  plaidSyncKey, refreshCardLinkToken, syncAmexConnection, syncCardConnection, type PlaidCardConnection,
+  configureCardConnection, createCardLinkToken, exchangeCardLinkToken,
+  plaidSyncKey, refreshCardLinkToken, syncCardConnection, type PlaidCardConnection,
 } from '../api/plaid'
+import { plaidErrorText, usePlaidSync } from '../hooks/usePlaidSync'
 import { additionalPlaidCardBanks } from '../utils/transactionSources'
 import AmexPlaidConnection from './AmexPlaidConnection'
 
@@ -29,23 +29,14 @@ function readLinkState(): LinkState | null {
   }
 }
 
-function errorText(error: unknown) {
-  const detail = isAxiosError(error) ? error.response?.data?.detail : undefined
-  if (typeof detail === 'string') return detail
-  if (typeof detail?.message === 'string') return detail.message
-  return error instanceof Error ? error.message : 'Sync could not be completed.'
-}
-
 export default function PlaidConnections({ latestAmexDate }: {
   latestAmexDate?: string | null
 }) {
   const queryClient = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
-  const connections = useQuery({ queryKey: ['plaid-cards'], queryFn: listCardConnections })
-  const plaidStatus = useQuery({ queryKey: ['plaid-status'], queryFn: getPlaidStatus })
+  const { connections, plaidStatus, loading, loadFailed, hasReadyConnection, syncing, syncAll } = usePlaidSync()
   const canLink = Boolean(plaidStatus.data?.configured && plaidStatus.data.can_link !== false)
-  const syncing = useIsMutating({ mutationKey: plaidSyncKey }) > 0
   const [linkState, setLinkState] = useState<LinkState | null>(readLinkState)
   const resumeToken = useRef(linkState?.token)
   const exchanging = useRef(false)
@@ -73,7 +64,7 @@ export default function PlaidConnections({ latestAmexDate }: {
     onSuccess: bank => finishLink({ message: bank === 'amex'
       ? 'Connected. Use Sync to import transactions.'
       : 'Connected. Choose cards and a start date before syncing.' }),
-    onError: error => finishLink({ message: errorText(error), error: true }),
+    onError: error => finishLink({ message: plaidErrorText(error), error: true }),
   })
   const startLink = useMutation({
     mutationFn: async (connectionId?: ConnectionId) => ({
@@ -107,45 +98,6 @@ export default function PlaidConnections({ latestAmexDate }: {
   })
   useEffect(() => { if (linkState && link.ready) link.open() }, [linkState, link.ready, link.open])
 
-  const syncAll = useMutation({
-    mutationKey: plaidSyncKey,
-    mutationFn: async () => {
-      const status = plaidStatus.data
-      const cards = connections.data ?? []
-      const jobs = cards.filter(card => card.import_from).map(card => ({
-        label: `${additionalPlaidCardBanks[card.bank]} · ${card.owner_name}`,
-        sync: () => syncCardConnection(card.id),
-      }))
-      if (status?.connected) {
-        jobs.unshift({
-          label: 'American Express',
-          sync: async () => {
-            const result = await syncAmexConnection(status, updated => queryClient.setQueryData(['plaid-status'], updated))
-            if (!result) throw new Error('Check the AMEX cardholder assignments before syncing again.')
-            return result
-          },
-        })
-      }
-      const results = await Promise.allSettled(jobs.map(job => job.sync()))
-      const issues = cards.filter(card => !card.import_from).map(card =>
-        `${additionalPlaidCardBanks[card.bank]} · ${card.owner_name}: finish card setup first.`,
-      )
-      let inserted = 0
-      results.forEach((result, index) => {
-        if (result.status === 'fulfilled') inserted += result.value.inserted
-        else issues.push(`${jobs[index].label}: ${errorText(result.reason)}`)
-      })
-      return { inserted, issues, attempted: results.length, succeeded: results.filter(result => result.status === 'fulfilled').length }
-    },
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['plaid-cards'] }),
-        queryClient.invalidateQueries({ queryKey: ['pending'] }),
-        queryClient.invalidateQueries({ queryKey: ['last-date'] }),
-      ])
-    },
-  })
-  const hasReadyConnection = plaidStatus.data?.connected || connections.data?.some(card => card.import_from)
   const linkBusy = startLink.isPending || exchange.isPending || linkState !== null
   const linkError = startLink.error
 
@@ -164,11 +116,11 @@ export default function PlaidConnections({ latestAmexDate }: {
           </div>
           <Group gap="xs">
             {canLink && <Button variant="default" disabled={linkBusy || syncing} onClick={() => openLink()}>Add bank</Button>}
-            {hasReadyConnection && <Button disabled={syncing || linkBusy || connections.isLoading || plaidStatus.isLoading || connections.isError || plaidStatus.isError} loading={syncAll.isPending}
+            {hasReadyConnection && <Button disabled={syncing || linkBusy || loading || loadFailed} loading={syncAll.isPending}
               onClick={() => syncAll.mutate()}>Sync all</Button>}
           </Group>
         </Group>
-        {(connections.isLoading || plaidStatus.isLoading) && <Text size="sm" c="dimmed">Checking connections…</Text>}
+        {loading && <Text size="sm" c="dimmed">Checking connections…</Text>}
         {plaidStatus.isError && <Alert color="red">Couldn’t check Plaid status. <Button size="compact-sm" variant="subtle" onClick={() => plaidStatus.refetch()}>Retry</Button></Alert>}
         {connections.isError && <Alert color="red">Couldn’t load card connections. <Button size="compact-sm" variant="subtle" onClick={() => connections.refetch()}>Retry</Button></Alert>}
         {plaidStatus.data?.configured === false && <Alert color="orange">Plaid isn’t configured on the backend.</Alert>}
@@ -184,7 +136,7 @@ export default function PlaidConnections({ latestAmexDate }: {
           <Text size="sm">{syncAll.data.succeeded} of {syncAll.data.attempted} ready connections synced · {syncAll.data.inserted} new transactions</Text>
           {syncAll.data.issues.map((issue, index) => <Text key={index} size="sm">{issue}</Text>)}
         </Alert>}
-        {linkError ? <Alert color="red">{errorText(linkError)}</Alert> :
+        {linkError ? <Alert color="red">{plaidErrorText(linkError)}</Alert> :
           feedback && <Alert color={feedback.error ? 'red' : 'blue'}>{feedback.message}</Alert>}
       </Stack>
     </Card>
@@ -249,7 +201,7 @@ function ConnectedCard({ connection, onReconnect, reconnectDisabled, canLink }: 
           {accounts.map(account => <Text key={account.id} size="sm">{account.name}{account.mask ? ` ····${account.mask}` : ''}</Text>)}
           {connection.mine && !connection.has_synced && <Button w="fit-content" size="xs" variant="subtle" disabled={sync.isPending} onClick={() => setEditing(true)}>Edit setup</Button>}
         </>}
-        {error ? <Alert color="red">{errorText(error)}</Alert> : message && <Alert color="blue">{message}</Alert>}
+        {error ? <Alert color="red">{plaidErrorText(error)}</Alert> : message && <Alert color="blue">{message}</Alert>}
       </Stack>
     </Paper>
   )

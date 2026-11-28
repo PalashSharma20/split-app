@@ -26,6 +26,7 @@ export default function AmexPlaidConnection({ data, latestDate, syncDisabled, on
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['pending'] }),
         queryClient.invalidateQueries({ queryKey: ['last-date'] }),
+        queryClient.invalidateQueries({ queryKey: ['balance'] }),
       ])
     },
   })
