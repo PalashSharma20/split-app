@@ -1,4 +1,4 @@
-import { Alert, Button, Card, FileButton, Group, Modal, Select, Stack, Table, Text, TextInput } from '@mantine/core'
+import { Alert, Box, Button, Card, FileButton, Group, Modal, NativeSelect, Stack, Table, Text, TextInput } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { useRef, useState } from 'react'
@@ -77,15 +77,19 @@ export default function AppleCardImport() {
 
       <Modal opened={preview !== null} onClose={() => { if (!importCsv.isPending) setPreview(null) }} title="Preview Apple Card import" centered>
         {preview && <Stack>
-          <Select
+          <NativeSelect
             label="Apple Card owner"
             description={preview.purchasedBy ? `Purchased by ${preview.purchasedBy} in the export` : undefined}
-            data={(owners.data ?? []).map(person => ({ value: String(person.id), label: person.name }))}
-            value={owner}
-            onChange={setOwner}
+            size="lg"
+            data={[
+              { value: '', label: 'Select an owner' },
+              ...(owners.data ?? []).map(person => ({ value: String(person.id), label: person.name })),
+            ]}
+            value={owner ?? ''}
+            onChange={event => setOwner(event.currentTarget.value || null)}
             disabled={importCsv.isPending}
           />
-          <TextInput label="Include charges cleared on or after" type="date" value={start} onChange={event => setStart(event.currentTarget.value)} disabled={importCsv.isPending} />
+          <TextInput label="Include charges cleared on or after" type="date" size="lg" value={start} onChange={event => setStart(event.currentTarget.value)} disabled={importCsv.isPending} />
           <Text size="sm" c="dimmed">{rows.length} purchases and refunds · {preview.skipped} payments or other adjustments excluded</Text>
           {distinctRows.size < rows.length && <Alert color="yellow">Some rows have identical details. Check that they are separate charges before importing.</Alert>}
           <Table>
@@ -96,13 +100,16 @@ export default function AppleCardImport() {
           </Table>
           {rows.length > 8 && <Text size="xs" c="dimmed">Showing the first 8 rows.</Text>}
           {importCsv.error && <Alert color="red">{typeof errorDetail === 'string' ? errorDetail : 'Couldn’t import the statement. Please try again.'}</Alert>}
-          <Button
-            loading={importCsv.isPending}
-            disabled={!owner || !start || !rows.length}
-            onClick={() => importCsv.mutate({ owner_id: Number(owner), purchased_by: preview.purchasedBy, rows })}
-          >
-            Import into Review
-          </Button>
+          <Box bg="var(--mantine-color-body)" py="xs" pos="sticky" bottom={0}>
+            <Button
+              fullWidth
+              loading={importCsv.isPending}
+              disabled={!owner || !start || !rows.length}
+              onClick={() => importCsv.mutate({ owner_id: Number(owner), purchased_by: preview.purchasedBy, rows })}
+            >
+              Import into Review
+            </Button>
+          </Box>
         </Stack>}
       </Modal>
     </Card>
