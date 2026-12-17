@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { getBalance, getLastTransactionDate, getSyncedTransactions, listUnsynced, markSettled } from '../api/transactions'
+import AppleCardImport from '../components/AppleCardImport'
 import ExpenseModal from '../components/ExpenseModal'
 import { usePlaidSync } from '../hooks/usePlaidSync'
 import { fmt } from '../utils/calculations'
@@ -36,6 +37,7 @@ export default function DashboardPage() {
           ) : !cardsLoading && (
             <Button variant="light" onClick={() => navigate('/connections')}>Connections</Button>
           )}
+          <AppleCardImport launcher />
           <Button leftSection={<IconPlus size={18} />} onClick={() => setExpenseOpen(true)}>Add expense</Button>
         </Group>
       </Group>
